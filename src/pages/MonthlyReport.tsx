@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { DragEvent } from "react";
 import { supabase } from "../lib/supabase";
 import { Notice, errText, fmt, prevMonth, downloadXlsx, toNum } from "../lib/ui";
+import { useColumnLayout } from "../lib/useColumnLayout";
 
 type Row = Record<string, string | number | null>;
 
@@ -10,6 +12,21 @@ const NUM_COLS: [string, number][] = [
 ];
 
 const TEXT_COLS = ["Фирма", "Рег. номер", "Водач", "Марка", "Модел", "Бележки"];
+
+/** Всички колони на таблицата в реда по подразбиране */
+const ALL_COLS = ["Рег. номер", "Водач", "Марка", "Модел", "Фирма", ...NUM_COLS.map(([k]) => k), "Бележки"];
+const PINNED = ["Рег. номер"];
+const LAYOUT_KEY = "monthly-report-columns-v1";
+const DIGITS = new Map(NUM_COLS);
+
+const CELL_CLASS: Record<string, string> = {
+  "Рег. номер": "mono strong",
+  Водач: "nowrap",
+  Марка: "nowrap",
+  Модел: "nowrap",
+  Фирма: "nowrap",
+  Бележки: "small notes",
+};
 
 /** Без значение от главни/малки букви и интервали */
 const normText = (v: unknown) => String(v ?? "").toLowerCase().replace(/\s+/g, "");
@@ -50,6 +67,22 @@ export default function MonthlyReport() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [exportAll, setExportAll] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<{ key: string; after: boolean } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const cols = useColumnLayout(LAYOUT_KEY, ALL_COLS, PINNED);
+
+  // Затваряне на панела при клик извън него
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) setPanelOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [panelOpen]);
 
   useEffect(() => {
     setLoading(true);
@@ -91,17 +124,17 @@ export default function MonthlyReport() {
         .filter((r) => !onlyFlags || r["Бележки"])
         .filter((r) =>
           Object.entries(filters).every(([k, q]) => {
-            if (!q.trim()) return true;
+            if (!q.trim() || cols.isHidden(k)) return true; // филтър на скрита колона не се прилага
             if (TEXT_COLS.includes(k)) return matchText(r[k], q);
             const d = NUM_COLS.find(([c]) => c === k)?.[1] ?? 2;
             return matchNum(r[k], q, d);
           }),
         )
         .sort((a, b) => String(a["Фирма"] ?? "яя").localeCompare(String(b["Фирма"] ?? "яя")) || String(a["Рег. номер"]).localeCompare(String(b["Рег. номер"]))),
-    [rows, company, onlyFlags, filters],
+    [rows, company, onlyFlags, filters, cols.isHidden],
   );
 
-  const activeFilters = Object.values(filters).filter((q) => q.trim()).length;
+  const activeFilters = Object.entries(filters).filter(([k, q]) => q.trim() && !cols.isHidden(k)).length;
   const setFilter = (k: string, v: string) => setFilters((p) => ({ ...p, [k]: v }));
   const filterCell = (k: string, num = false) => (
     <th key={k} className={num ? "num" : undefined}>
@@ -116,6 +149,56 @@ export default function MonthlyReport() {
   );
 
   const tot = (k: string) => shown.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+
+  function exportXlsx() {
+    // „всички колони“ -> целите редове в оригиналния ред; иначе само видимите в текущата подредба
+    const data = exportAll
+      ? shown
+      : shown.map((r) => Object.fromEntries(cols.visible.map((k) => [k, r[k] ?? null])));
+    downloadXlsx(data, month, `spravka_${month}.xlsx`);
+  }
+
+  // --- Влачене (общо за панела и заглавията) ---
+  const dragProps = (k: string, mode: "panel" | "head") => {
+    if (cols.isPinned(k)) {
+      return {
+        onDragOver: (e: DragEvent) => { if (drag) e.preventDefault(); },
+        onDrop: (e: DragEvent) => { e.preventDefault(); endDrag(); },
+      };
+    }
+    return {
+      draggable: true,
+      onDragStart: (e: DragEvent) => {
+        setDrag(k);
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", k);
+      },
+      onDragOver: (e: DragEvent) => {
+        if (!drag) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        // В панела: горна/долна половина на реда -> преди/след; в таблицата: винаги преди
+        let after = false;
+        if (mode === "panel") {
+          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+          after = e.clientY > r.top + r.height / 2;
+        }
+        if (over?.key !== k || over.after !== after) setOver({ key: k, after });
+      },
+      onDrop: (e: DragEvent) => {
+        e.preventDefault();
+        if (drag && drag !== k) cols.moveTo(drag, k, over?.key === k && over.after);
+        endDrag();
+      },
+      onDragEnd: endDrag,
+    };
+  };
+  function endDrag() {
+    setDrag(null);
+    setOver(null);
+  }
+  const dragClass = (k: string) =>
+    [drag === k ? "dragging" : "", over?.key === k && drag !== k ? (over.after ? "drop-after" : "drop-before") : ""].join(" ").trim();
 
   return (
     <div>
@@ -135,13 +218,51 @@ export default function MonthlyReport() {
         <label className="check">
           <input type="checkbox" checked={onlyFlags} onChange={(e) => setOnlyFlags(e.target.checked)} /> само с бележки
         </label>
+        <div className="col-menu" ref={panelRef}>
+          <button className={`btn${cols.customized ? " active" : ""}`} onClick={() => setPanelOpen((o) => !o)}>
+            ⚙ Колони{cols.customized ? ` (${cols.visible.length}/${cols.order.length})` : ""}
+          </button>
+          {panelOpen && (
+            <div className="col-panel">
+              <div className="col-panel-head">
+                <b>Колони</b>
+                <span className="muted small">влачи или ползвай ↑ ↓</span>
+              </div>
+              <ul>
+                {cols.order.map((k, i) => {
+                  const pinned = cols.isPinned(k);
+                  return (
+                    <li key={k} className={`${pinned ? "pinned " : ""}${dragClass(k)}`} {...dragProps(k, "panel")}>
+                      <span className="grip" aria-hidden>{pinned ? "📌" : "⋮⋮"}</span>
+                      <label className="check">
+                        <input type="checkbox" checked={!cols.isHidden(k)} disabled={pinned} onChange={() => cols.toggle(k)} />
+                        {k}
+                      </label>
+                      <span className="arrows">
+                        <button className="btn small" disabled={pinned || i <= PINNED.length} onClick={() => cols.move(k, -1)} title="Нагоре">↑</button>
+                        <button className="btn small" disabled={pinned || i === cols.order.length - 1} onClick={() => cols.move(k, 1)} title="Надолу">↓</button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="col-panel-foot">
+                <button className="btn small" onClick={cols.showAll}>Покажи всички</button>
+                <button className="btn small" onClick={cols.reset}>По подразбиране</button>
+              </div>
+            </div>
+          )}
+        </div>
         {activeFilters > 0 && (
           <button className="btn" onClick={() => setFilters({})}>
             Изчисти филтрите ({activeFilters})
           </button>
         )}
         <span className="spacer" />
-        <button className="btn" onClick={() => downloadXlsx(shown, month, `spravka_${month}.xlsx`)} disabled={!shown.length}>
+        <label className="check" title="Експорт на всички колони в оригиналния ред, без значение от настройката">
+          <input type="checkbox" checked={exportAll} onChange={(e) => setExportAll(e.target.checked)} /> всички колони
+        </label>
+        <button className="btn" onClick={exportXlsx} disabled={!shown.length}>
           Excel
         </button>
       </div>
@@ -164,34 +285,31 @@ export default function MonthlyReport() {
           <table className="grid compact">
             <thead>
               <tr>
-                <th>Фирма</th><th>Рег. номер</th><th>Водач</th><th>Марка</th><th>Модел</th>
-                {NUM_COLS.map(([k]) => (
-                  <th key={k} className="num">{k}</th>
+                {cols.visible.map((k) => (
+                  <th
+                    key={k}
+                    className={`${DIGITS.has(k) ? "num " : ""}${cols.isPinned(k) ? "" : "col-drag "}${dragClass(k)}`}
+                    title={cols.isPinned(k) ? undefined : "Влачи, за да преместиш колоната"}
+                    {...dragProps(k, "head")}
+                  >
+                    {k}
+                  </th>
                 ))}
-                <th>Бележки</th>
               </tr>
               <tr className="filter-row">
-                {filterCell("Фирма")}
-                {filterCell("Рег. номер")}
-                {filterCell("Водач")}
-                {filterCell("Марка")}
-                {filterCell("Модел")}
-                {NUM_COLS.map(([k]) => filterCell(k, true))}
-                {filterCell("Бележки")}
+                {cols.visible.map((k) => filterCell(k, DIGITS.has(k)))}
               </tr>
             </thead>
             <tbody>
               {shown.map((r) => (
                 <tr key={String(r["Рег. номер"])} className={r["Бележки"] ? "row-warn" : ""}>
-                  <td className="nowrap">{r["Фирма"]}</td>
-                  <td className="mono strong">{r["Рег. номер"]}</td>
-                  <td className="nowrap">{r["Водач"]}</td>
-                  <td className="nowrap">{r["Марка"]}</td>
-                  <td className="nowrap">{r["Модел"]}</td>
-                  {NUM_COLS.map(([k, d]) => (
-                    <td key={k} className="num">{fmt(r[k], d)}</td>
-                  ))}
-                  <td className="small notes">{r["Бележки"]}</td>
+                  {cols.visible.map((k) =>
+                    DIGITS.has(k) ? (
+                      <td key={k} className="num">{fmt(r[k], DIGITS.get(k))}</td>
+                    ) : (
+                      <td key={k} className={CELL_CLASS[k]}>{r[k]}</td>
+                    ),
+                  )}
                 </tr>
               ))}
             </tbody>
