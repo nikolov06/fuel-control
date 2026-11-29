@@ -4,10 +4,12 @@ import type { Refuel } from "../lib/types";
 import { Notice, errText, fmt, fmtTs, monthRange, prevMonth, downloadXlsx } from "../lib/ui";
 import { normalizePlate } from "../lib/lukoilParser.ts";
 
+type VehInfo = { plate: string; driver: string | null; brand: string | null; model_name: string | null };
+
 export default function Refuels() {
   const [month, setMonth] = useState(prevMonth());
   const [rows, setRows] = useState<Refuel[]>([]);
-  const [known, setKnown] = useState<Set<string>>(new Set());
+  const [veh, setVeh] = useState<Map<string, VehInfo>>(new Map());
   const [source, setSource] = useState("");
   const [q, setQ] = useState("");
   const [onlyOurs, setOnlyOurs] = useState(true);
@@ -19,12 +21,12 @@ export default function Refuels() {
     const [from, to] = monthRange(month);
     const [r, v] = await Promise.all([
       supabase.from("refuels").select("*").gte("ts", from).lt("ts", to).order("ts").limit(5000),
-      supabase.from("vehicles").select("plate"),
+      supabase.from("vehicles").select("plate,driver,brand,model_name"),
     ]);
     setLoading(false);
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     setRows((r.data ?? []) as Refuel[]);
-    setKnown(new Set((v.data ?? []).map((x: { plate: string }) => x.plate)));
+    setVeh(new Map(((v.data ?? []) as VehInfo[]).map((x) => [x.plate, x])));
   }
   useEffect(() => {
     load();
@@ -32,13 +34,18 @@ export default function Refuels() {
 
   const shown = useMemo(() => {
     const p = normalizePlate(q);
-    return rows.filter(
-      (r) =>
-        (!onlyOurs || (r.plate && known.has(r.plate))) &&
+    const t = q.trim().toLowerCase();
+    return rows.filter((r) => {
+      const v = r.plate ? veh.get(r.plate) : undefined;
+      return (
+        (!onlyOurs || !!v) &&
         (!source || r.source === source) &&
-        (!p || (r.plate ?? "").includes(p)),
-    );
-  }, [rows, known, onlyOurs, source, q]);
+        (!t ||
+          (!!p && (r.plate ?? "").includes(p)) ||
+          [v?.driver, v?.brand, v?.model_name].some((x) => (x ?? "").toLowerCase().includes(t)))
+      );
+    });
+  }, [rows, veh, onlyOurs, source, q]);
 
   const totals = useMemo(() => {
     const t: Record<string, number> = {};
@@ -57,7 +64,8 @@ export default function Refuels() {
   function exportXlsx() {
     downloadXlsx(
       shown.map((r) => ({
-        "Рег. номер": r.plate, "Дата и час": fmtTs(r.ts), Вид: r.fuel_category, Стока: r.product, Литри: Number(r.liters),
+        "Рег. номер": r.plate, Водач: veh.get(r.plate ?? "")?.driver ?? "", Марка: veh.get(r.plate ?? "")?.brand ?? "",
+        Модел: veh.get(r.plate ?? "")?.model_name ?? "", "Дата и час": fmtTs(r.ts), Вид: r.fuel_category, Стока: r.product, Литри: Number(r.liters),
         "Ед. цена": r.unit_price, Стойност: r.amount, Бензиностанция: r.station, "Фирма (карта)": r.company, Карта: r.card,
         Източник: r.source, Файл: r.source_file,
       })),
@@ -80,7 +88,7 @@ export default function Refuels() {
           <option value="manual">Ръчни</option>
           <option value="putni_list">Пътни листове</option>
         </select>
-        <input placeholder="Рег. номер" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 130 }} />
+        <input placeholder="Рег. №, водач, марка, модел" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 220 }} />
         <label className="check">
           <input type="checkbox" checked={onlyOurs} onChange={(e) => setOnlyOurs(e.target.checked)} /> само нашите машини
         </label>
@@ -103,14 +111,19 @@ export default function Refuels() {
           <table className="grid compact">
             <thead>
               <tr>
-                <th>Рег. номер</th><th>Дата и час</th><th>Стока</th><th className="num">Литри</th><th className="num">Стойност</th>
+                <th>Рег. номер</th><th>Водач</th><th>Марка</th><th>Модел</th><th>Дата и час</th><th>Стока</th><th className="num">Литри</th><th className="num">Стойност</th>
                 <th>Бензиностанция</th><th>Фирма (карта)</th><th>Източник</th><th></th>
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => (
-                <tr key={r.id} className={r.plate && known.has(r.plate) ? "" : "dim"}>
+              {shown.map((r) => {
+                const v = r.plate ? veh.get(r.plate) : undefined;
+                return (
+                <tr key={r.id} className={v ? "" : "dim"}>
                   <td className="mono">{r.plate}</td>
+                  <td className="nowrap">{v?.driver}</td>
+                  <td>{v?.brand}</td>
+                  <td>{v?.model_name}</td>
                   <td>{fmtTs(r.ts)}</td>
                   <td><span className={`cat cat-${r.fuel_category}`}>{r.product}</span></td>
                   <td className="num">{fmt(r.liters)}</td>
@@ -124,10 +137,11 @@ export default function Refuels() {
                     )}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {!shown.length && (
                 <tr>
-                  <td colSpan={9} className="muted center">Няма зареждания за {month}.</td>
+                  <td colSpan={12} className="muted center">Няма зареждания за {month}.</td>
                 </tr>
               )}
             </tbody>

@@ -11,7 +11,9 @@ type Draft = Record<string, string | boolean>;
 const COLS: { key: keyof Vehicle; label: string; kind: "text" | "num" | "bool" | "status" | "unit" | "fuel"; w?: number }[] = [
   { key: "company", label: "Фирма", kind: "text", w: 160 },
   { key: "department", label: "Отдел", kind: "num", w: 60 },
-  { key: "model", label: "Модел", kind: "text", w: 190 },
+  { key: "brand", label: "Марка", kind: "text", w: 110 },
+  { key: "model_name", label: "Модел", kind: "text", w: 130 },
+  { key: "model", label: "Наименование (разпределение)", kind: "text", w: 190 },
   { key: "driver", label: "Водач", kind: "text", w: 190 },
   { key: "status", label: "Статус", kind: "status", w: 115 },
   { key: "fuel_type", label: "Гориво", kind: "fuel", w: 85 },
@@ -67,7 +69,7 @@ export default function Vehicles() {
         (!onlyAlloc || r.in_allocation) &&
         (!company || (company === "—" ? !r.company : r.company === company)) &&
         (!status || r.status === status) &&
-        (!s || r.plate.includes(sp) || (r.model ?? "").toUpperCase().includes(s) || (r.driver ?? "").toUpperCase().includes(s) || (r.note ?? "").toUpperCase().includes(s)),
+        (!s || r.plate.includes(sp) || (r.brand ?? "").toUpperCase().includes(s) || (r.model_name ?? "").toUpperCase().includes(s) || (r.model ?? "").toUpperCase().includes(s) || (r.driver ?? "").toUpperCase().includes(s) || (r.note ?? "").toUpperCase().includes(s)),
     );
   }, [rows, q, company, status, onlyAlloc]);
 
@@ -128,7 +130,7 @@ export default function Vehicles() {
   function exportXlsx() {
     downloadXlsx(
       shown.map((r) => ({
-        "Рег. номер": r.plate, Фирма: r.company, Отдел: r.department, Модел: r.model, Водач: r.driver,
+        "Рег. номер": r.plate, Фирма: r.company, Отдел: r.department, Марка: r.brand, Модел: r.model_name, "Наименование (разпределение)": r.model, Водач: r.driver,
         Статус: STATUS_LABEL[r.status] ?? r.status, Гориво: r.fuel_type, "Резервоар л": r.tank_liters,
         "Ниво в": r.fuel_level_unit, "Норма л/100км": r.norm_l_100km, GPS: r.has_gps ? "да" : "не",
         "В разпределение": r.in_allocation ? "да" : "не", Бележка: r.note,
@@ -148,7 +150,7 @@ export default function Vehicles() {
       </div>
 
       <div className="toolbar">
-        <input placeholder="Търси рег. №, модел, бележка…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240 }} />
+        <input placeholder="Търси рег. №, марка, модел, водач, бележка…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240 }} />
         <select value={company} onChange={(e) => setCompany(e.target.value)}>
           <option value="">Всички фирми</option>
           {companies.map((c) => (
