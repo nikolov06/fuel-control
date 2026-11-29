@@ -22,4 +22,5 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-supabase/seed/supabase/.temp/
+supabase/seed/
+supabase/.temp/
