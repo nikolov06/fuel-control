@@ -113,6 +113,9 @@ Deno.serve(async (req) => {
         .eq("snap_date", date).eq("source", "manual");
       const skip = new Set((manual ?? []).map((m) => m.plate));
 
+      // Записи без регистрационен номер -> прескачат се, но се пазят в fetch_log.skipped
+      const skippedRows = rows.filter((r) => !normalizePlate(r.plateNumber));
+
       const recs = rows
         .map((r) => ({ r, plate: normalizePlate(r.plateNumber) }))
         .filter((x) => x.plate && !skip.has(x.plate))
@@ -144,7 +147,8 @@ Deno.serve(async (req) => {
 
       await admin.from("fetch_log").insert({
         snap_date: date, status: "ok", vehicles_count: recs.length,
-        message: `Netfleet върна ${rows.length}, ръчни пропуснати ${skip.size}`, triggered_by: triggeredBy,
+        message: `Netfleet върна ${rows.length}, ръчни пропуснати ${skip.size}, без номер ${skippedRows.length}`,
+        triggered_by: triggeredBy, skipped: skippedRows,
       });
       results.push({ date, status: "ok", saved: recs.length, returned: rows.length });
     } catch (e) {

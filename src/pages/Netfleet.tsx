@@ -45,6 +45,9 @@ export default function Netfleet() {
   const [filter, setFilter] = useState<"all" | "alloc" | "nofuel" | "other">("all");
   const [loadingDetail, setLoadingDetail] = useState(false);
 
+  // Прескочени записи (без рег. номер) за избрано теглене
+  const [skipLog, setSkipLog] = useState<FetchLog | null>(null);
+
   async function load() {
     const [l, s] = await Promise.all([
       supabase.from("fetch_log").select("*").order("run_at", { ascending: false }).limit(30),
@@ -118,6 +121,30 @@ export default function Netfleet() {
     );
   }
 
+  const skipRows = (skipLog?.skipped ?? []) as Raw[];
+  const skipFields = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of skipRows) Object.keys(r ?? {}).forEach((k) => set.add(k));
+    const known = Object.keys(FIELD_LABEL).filter((k) => set.has(k));
+    return [...known, ...[...set].filter((k) => !known.includes(k)).sort()];
+  }, [skipRows]);
+
+  function exportSkipped() {
+    if (!skipLog) return;
+    downloadXlsx(
+      skipRows.map((r) => {
+        const row: Record<string, unknown> = {};
+        for (const f of skipFields) {
+          const v = (r ?? {})[f];
+          row[FIELD_LABEL[f] ?? f] = v !== null && typeof v === "object" ? JSON.stringify(v) : (v ?? "");
+        }
+        return row;
+      }),
+      "без номер",
+      `netera_bez_nomer_${skipLog.snap_date ?? skipLog.id}.xlsx`,
+    );
+  }
+
   async function fetchNow() {
     setBusy(true);
     setMsg(null);
@@ -186,13 +213,63 @@ export default function Netfleet() {
                   <td>{l.status}</td>
                   <td className="num">{l.vehicles_count ?? ""}</td>
                   <td className="small">{l.triggered_by}</td>
-                  <td className="small">{l.message}</td>
+                  <td className="small">
+                    {l.message}
+                    {(l.skipped?.length ?? 0) > 0 && (
+                      <>
+                        {" "}
+                        <a href="#" onClick={(e) => { e.preventDefault(); setSkipLog(l); }}>
+                          виж {l.skipped!.length} без номер ›
+                        </a>
+                      </>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {skipLog && (
+        <div className="card">
+          <div className="page-head">
+            <h3>
+              Прескочени записи без рег. номер — теглене {new Date(skipLog.run_at).toLocaleString("bg-BG")}
+              {skipLog.snap_date && <> към {skipLog.snap_date.split("-").reverse().join(".")}</>}
+            </h3>
+            <span className="muted small">{skipRows.length} записа</span>
+            <button className="btn" onClick={exportSkipped} disabled={!skipRows.length}>Excel</button>
+            <button className="btn" onClick={() => setSkipLog(null)}>Затвори</button>
+          </div>
+          <div className="table-wrap">
+            <table className="grid compact">
+              <thead>
+                <tr>
+                  <th className="num">#</th>
+                  {skipFields.map((f) => (
+                    <th key={f} className={f === "plateNumber" ? "" : "num"} title={f}>
+                      {FIELD_LABEL[f] ?? f}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {skipRows.map((r, i) => (
+                  <tr key={i}>
+                    <td className="num">{i + 1}</td>
+                    {skipFields.map((f) => (
+                      <td key={f} className={f === "plateNumber" ? "" : "num"}>
+                        {cell((r ?? {})[f], f)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {selDate && (
         <div className="card">

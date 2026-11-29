@@ -53,6 +53,7 @@ export interface FetchLog {
   vehicles_count: number | null;
   message: string | null;
   triggered_by: string | null;
+  skipped?: Record<string, unknown>[] | null;
 }
 
 export const STATUS_LABEL: Record<VehicleStatus, string> = {
