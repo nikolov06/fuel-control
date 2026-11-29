@@ -9,7 +9,7 @@ const NUM_COLS: [string, number][] = [
   ["л/100 км", 2], ["Норма л/100км", 2], ["Откл. от норма %", 1], ["CAN разход (л)", 1], ["Стойност зареждания", 2],
 ];
 
-const TEXT_COLS = ["Фирма", "Рег. номер", "Бележки"];
+const TEXT_COLS = ["Фирма", "Рег. номер", "Водач", "Бележки"];
 
 /** Без значение от главни/малки букви и интервали */
 const normText = (v: unknown) => String(v ?? "").toLowerCase().replace(/\s+/g, "");
@@ -53,16 +53,27 @@ export default function MonthlyReport() {
 
   useEffect(() => {
     setLoading(true);
-    supabase
-      .from("v_monthly_fuel")
-      .select("*")
-      .eq("Месец", month)
-      .then(({ data, error }) => {
-        setLoading(false);
-        if (error) return setErr(errText(error));
-        setErr(null);
-        setRows((data ?? []) as Row[]);
-      });
+    Promise.all([
+      supabase.from("v_monthly_fuel").select("*").eq("Месец", month),
+      supabase.from("vehicles").select("plate,driver"),
+    ]).then(([{ data, error }, v]) => {
+      setLoading(false);
+      if (error) return setErr(errText(error));
+      if (v.error) return setErr(errText(v.error));
+      setErr(null);
+      const drivers = new Map(((v.data ?? []) as { plate: string; driver: string | null }[]).map((x) => [x.plate, x.driver]));
+      // „Водач“ веднага след „Рег. номер“ (редът на ключовете определя и колоните в Excel)
+      setRows(
+        ((data ?? []) as Row[]).map((r) => {
+          const out: Row = {};
+          for (const [k, val] of Object.entries(r)) {
+            out[k] = val;
+            if (k === "Рег. номер") out["Водач"] = drivers.get(String(val)) ?? null;
+          }
+          return out;
+        }),
+      );
+    });
   }, [month]);
 
   const companies = useMemo(() => [...new Set(rows.map((r) => r["Фирма"] as string | null))], [rows]);
@@ -147,7 +158,7 @@ export default function MonthlyReport() {
           <table className="grid compact">
             <thead>
               <tr>
-                <th>Фирма</th><th>Рег. номер</th>
+                <th>Фирма</th><th>Рег. номер</th><th>Водач</th>
                 {NUM_COLS.map(([k]) => (
                   <th key={k} className="num">{k}</th>
                 ))}
@@ -156,6 +167,7 @@ export default function MonthlyReport() {
               <tr className="filter-row">
                 {filterCell("Фирма")}
                 {filterCell("Рег. номер")}
+                {filterCell("Водач")}
                 {NUM_COLS.map(([k]) => filterCell(k, true))}
                 {filterCell("Бележки")}
               </tr>
@@ -165,6 +177,7 @@ export default function MonthlyReport() {
                 <tr key={String(r["Рег. номер"])} className={r["Бележки"] ? "row-warn" : ""}>
                   <td className="nowrap">{r["Фирма"]}</td>
                   <td className="mono strong">{r["Рег. номер"]}</td>
+                  <td className="nowrap">{r["Водач"]}</td>
                   {NUM_COLS.map(([k, d]) => (
                     <td key={k} className="num">{fmt(r[k], d)}</td>
                   ))}

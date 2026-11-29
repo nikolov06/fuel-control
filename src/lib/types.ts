@@ -6,6 +6,7 @@ export interface Vehicle {
   company: string | null;
   department: number | null;
   model: string | null;
+  driver: string | null;
   status: VehicleStatus;
   note: string | null;
   tank_liters: number | null;

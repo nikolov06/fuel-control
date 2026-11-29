@@ -12,6 +12,7 @@ const COLS: { key: keyof Vehicle; label: string; kind: "text" | "num" | "bool" |
   { key: "company", label: "Фирма", kind: "text", w: 160 },
   { key: "department", label: "Отдел", kind: "num", w: 60 },
   { key: "model", label: "Модел", kind: "text", w: 190 },
+  { key: "driver", label: "Водач", kind: "text", w: 190 },
   { key: "status", label: "Статус", kind: "status", w: 115 },
   { key: "fuel_type", label: "Гориво", kind: "fuel", w: 85 },
   { key: "tank_liters", label: "Резервоар л", kind: "num", w: 70 },
@@ -66,7 +67,7 @@ export default function Vehicles() {
         (!onlyAlloc || r.in_allocation) &&
         (!company || (company === "—" ? !r.company : r.company === company)) &&
         (!status || r.status === status) &&
-        (!s || r.plate.includes(sp) || (r.model ?? "").toUpperCase().includes(s) || (r.note ?? "").toUpperCase().includes(s)),
+        (!s || r.plate.includes(sp) || (r.model ?? "").toUpperCase().includes(s) || (r.driver ?? "").toUpperCase().includes(s) || (r.note ?? "").toUpperCase().includes(s)),
     );
   }, [rows, q, company, status, onlyAlloc]);
 
@@ -127,7 +128,7 @@ export default function Vehicles() {
   function exportXlsx() {
     downloadXlsx(
       shown.map((r) => ({
-        "Рег. номер": r.plate, Фирма: r.company, Отдел: r.department, Модел: r.model,
+        "Рег. номер": r.plate, Фирма: r.company, Отдел: r.department, Модел: r.model, Водач: r.driver,
         Статус: STATUS_LABEL[r.status] ?? r.status, Гориво: r.fuel_type, "Резервоар л": r.tank_liters,
         "Ниво в": r.fuel_level_unit, "Норма л/100км": r.norm_l_100km, GPS: r.has_gps ? "да" : "не",
         "В разпределение": r.in_allocation ? "да" : "не", Бележка: r.note,
