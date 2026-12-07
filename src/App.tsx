@@ -10,6 +10,7 @@ import Unmatched from "./pages/Unmatched";
 import MonthlyReport from "./pages/MonthlyReport";
 import Netfleet from "./pages/Netfleet";
 import TripLog from "./pages/TripLog";
+import Insurance from "./pages/Insurance";
 import "./App.css";
 
 const PAGES = [
@@ -20,6 +21,7 @@ const PAGES = [
   { id: "trips", label: "Пътни листове", icon: "🗒️", el: <TripLog /> },
   { id: "vehicles", label: "Машини", icon: "🚗", el: <Vehicles /> },
   { id: "netfleet", label: "Нетера (GPS)", icon: "📡", el: <Netfleet /> },
+  { id: "insurance", label: "Застраховки", icon: "🛡️", el: <Insurance /> },
 ];
 
 // Стари адреси -> новия екран за импорт със съответния таб
