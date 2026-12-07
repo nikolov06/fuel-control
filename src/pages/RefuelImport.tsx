@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import LukoilImport from "./LukoilImport";
 import ManualPaste from "./ManualPaste";
+import NavisionImport from "./NavisionImport";
 
-type Tab = "lukoil" | "manual";
+type Tab = "lukoil" | "navision" | "manual";
 
 const TABS: { id: Tab; label: string; hash: string }[] = [
   { id: "lukoil", label: "Файл от Лукойл", hash: "#import" },
+  { id: "navision", label: "Фактури от Navision", hash: "#import/navision" },
   { id: "manual", label: "Ръчно (поставяне от Excel)", hash: "#import/manual" },
 ];
 
 function tabFromHash(): Tab {
-  return window.location.hash === "#import/manual" ? "manual" : "lukoil";
+  const h = window.location.hash;
+  return h === "#import/manual" ? "manual" : h === "#import/navision" ? "navision" : "lukoil";
 }
 
 export default function RefuelImport() {
@@ -34,7 +37,7 @@ export default function RefuelImport() {
           </a>
         ))}
       </div>
-      {tab === "lukoil" ? <LukoilImport /> : <ManualPaste />}
+      {tab === "lukoil" ? <LukoilImport /> : tab === "navision" ? <NavisionImport /> : <ManualPaste />}
     </div>
   );
 }

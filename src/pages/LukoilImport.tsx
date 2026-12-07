@@ -12,6 +12,9 @@ interface ImportResult {
   excluded_rows: number;
   matched_rows: number;
   unmatched_rows: number;
+  reinvoice_excluded?: number;
+  reinvoice_review?: number;
+  fuel_types?: { filled: { plate: string; fuel_type: string }[]; mixed: { plate: string }[] };
 }
 
 interface FuelCard {
@@ -164,6 +167,12 @@ export default function LukoilImport() {
               Готово: записани {done.inserted} нови реда, обновени {done.updated} (вече ги имаше)
               {done.duplicates > 0 ? `, ${done.duplicates} без промяна` : ""}. За наши машини: {done.matched_rows}, за непознати:{" "}
               {done.unmatched_rows}{done.excluded_rows > 0 ? `, не се броят по картата: ${done.excluded_rows}` : ""}.
+              {(done.reinvoice_excluded ?? 0) + (done.reinvoice_review ?? 0) > 0 &&
+                ` Префактури от Navision за същия месец: не се броят ${done.reinvoice_excluded ?? 0}, за проверка ${done.reinvoice_review ?? 0}.`}
+              {(done.fuel_types?.filled.length ?? 0) > 0 &&
+                ` Попълнен вид гориво в Машини: ${done.fuel_types!.filled.map((f) => `${f.plate} ${f.fuel_type}`).join(", ")}.`}
+              {(done.fuel_types?.mixed.length ?? 0) > 0 &&
+                ` Без вид гориво, защото зареждат и дизел, и бензин (попълни ръчно): ${done.fuel_types!.mixed.map((f) => f.plate).join(", ")}.`}
             </Notice>
           ) : (
             <div className="toolbar">

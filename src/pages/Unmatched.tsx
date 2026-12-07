@@ -62,18 +62,20 @@ export default function Unmatched() {
             </thead>
             <tbody>
               {shown.map((r) => (
-                <tr key={`${r.plate}-${r.month}`}>
-                  <td className="mono strong">{r.plate}</td>
-                  <td>{r.plate_raw}</td>
-                  <td>{r.company}</td>
+                <tr key={`${r.plate}-${r.month}-${r.description ?? ""}`}>
+                  <td className="mono strong">{r.plate ?? <span className="tag">без номер</span>}</td>
+                  <td>{r.plate ? r.plate_raw : r.description}</td>
+                  <td>{r.company}{r.supplier && <span className="muted small"> · {r.supplier}</span>}</td>
                   <td>{r.month}</td>
                   <td className="num">{r.rows}</td>
                   <td className="num">{fmt(r.liters)}</td>
                   <td className="num">{fmt(r.amount)}</td>
                   <td>
-                    <button className="btn small" onClick={() => addAsOurs(r)}>
-                      Наша е → добави
-                    </button>
+                    {r.plate && (
+                      <button className="btn small" onClick={() => addAsOurs(r)}>
+                        Наша е → добави
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}

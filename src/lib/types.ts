@@ -37,6 +37,13 @@ export interface Refuel {
   source: string | null;
   source_file: string | null;
   excluded_reason: string | null;  // не се брои в "Заредено" (напр. картата е извън разпределението)
+  review_note: string | null;      // за проверка от човек (напр. префактура без съвпадение); не влияе на сметката
+  invoice_no: string | null;
+  supplier: string | null;         // Navision: доставчик
+  description: string | null;      // Navision: описание от реда
+  item_no: string | null;          // Navision: артикул
+  unit_cost: number | null;        // Navision: пряка ед. себестойност без ДДС
+  discount_pct: number | null;     // Navision: отстъпка за ред %
 }
 
 export interface UnmatchedRow {
@@ -47,6 +54,8 @@ export interface UnmatchedRow {
   rows: number;
   liters: number;
   amount: number | null;
+  description: string | null;      // за редовете без номер: какво е (напр. "БЕНЗИН")
+  supplier: string | null;
 }
 
 export interface FetchLog {

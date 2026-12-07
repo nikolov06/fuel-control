@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 supabase/seed/
 supabase/.temp/
+
+# Примерни файлове (лични данни)
+samples/

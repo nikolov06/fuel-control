@@ -72,7 +72,7 @@ export function categorize(product: string): FuelCategory {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-function toTs(v: unknown): string | null {
+export function toTs(v: unknown): string | null {
   if (v instanceof Date && !isNaN(v.getTime())) {
     // SheetJS с cellDates дава локална дата
     return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())} ${pad(v.getHours())}:${pad(v.getMinutes())}:${pad(v.getSeconds())}`;
@@ -90,7 +90,7 @@ function toTs(v: unknown): string | null {
   return null;
 }
 
-function toNum(v: unknown): number | null {
+export function toNum(v: unknown): number | null {
   if (typeof v === "number" && isFinite(v)) return v;
   if (typeof v === "string") {
     const n = Number(v.replace(/\s/g, "").replace(",", "."));
@@ -99,7 +99,7 @@ function toNum(v: unknown): number | null {
   return null;
 }
 
-const str = (v: unknown): string | null => {
+export const str = (v: unknown): string | null => {
   if (v === null || v === undefined) return null;
   const s = String(v).trim();
   return s === "" ? null : s;

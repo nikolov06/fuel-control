@@ -4,6 +4,8 @@ import type { Refuel } from "../lib/types";
 import { Notice, errText, fmt, fmtTs, monthRange, prevMonth, downloadXlsx } from "../lib/ui";
 import { normalizePlate } from "../lib/lukoilParser.ts";
 
+const SOURCE_LABEL: Record<string, string> = { lukoil: "Лукойл", navision: "Navision", manual: "ръчно", putni_list: "пътен лист" };
+
 type VehInfo = { plate: string; driver: string | null; brand: string | null; model_name: string | null };
 
 export default function Refuels() {
@@ -67,6 +69,8 @@ export default function Refuels() {
         "Рег. номер": r.plate, Водач: veh.get(r.plate ?? "")?.driver ?? "", Марка: veh.get(r.plate ?? "")?.brand ?? "",
         Модел: veh.get(r.plate ?? "")?.model_name ?? "", "Дата и час": fmtTs(r.ts), Вид: r.fuel_category, Стока: r.product, Литри: Number(r.liters),
         "Ед. цена": r.unit_price, Стойност: r.amount, Бензиностанция: r.station, "Фирма (карта)": r.company, Карта: r.card,
+        Фактура: r.invoice_no, Доставчик: r.supplier, Артикул: r.item_no, "Пряка ед. себест.": r.unit_cost, "Отст. %": r.discount_pct,
+        "Не се брои": r.excluded_reason, "За проверка": r.review_note,
         Източник: r.source, Файл: r.source_file,
       })),
       month,
@@ -85,6 +89,7 @@ export default function Refuels() {
         <select value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="">Всички източници</option>
           <option value="lukoil">Лукойл</option>
+          <option value="navision">Navision</option>
           <option value="manual">Ръчни</option>
           <option value="putni_list">Пътни листове</option>
         </select>
@@ -119,7 +124,7 @@ export default function Refuels() {
               {shown.map((r) => {
                 const v = r.plate ? veh.get(r.plate) : undefined;
                 return (
-                <tr key={r.id} className={v && !r.excluded_reason ? "" : "dim"} title={r.excluded_reason ?? undefined}>
+                <tr key={r.id} className={v && !r.excluded_reason ? "" : "dim"} title={[r.excluded_reason, r.review_note].filter(Boolean).join("\n") || undefined}>
                   <td className="mono">{r.plate}</td>
                   <td className="nowrap">{v?.driver}</td>
                   <td>{v?.brand}</td>
@@ -129,11 +134,12 @@ export default function Refuels() {
                   <td className="num">
                     {fmt(r.liters)}
                     {r.excluded_reason && <span className="tag">не се брои</span>}
+                    {r.review_note && <span className="tag" title={r.review_note}>провери</span>}
                   </td>
                   <td className="num">{fmt(r.amount)}</td>
                   <td>{r.station}</td>
                   <td>{r.company}</td>
-                  <td>{r.source === "manual" ? "ръчно" : r.source === "putni_list" ? "пътен лист" : "Лукойл"}</td>
+                  <td>{SOURCE_LABEL[r.source ?? ""] ?? r.source}</td>
                   <td>
                     {r.source === "manual" && (
                       <button className="btn small danger" onClick={() => del(r)}>Изтрий</button>
