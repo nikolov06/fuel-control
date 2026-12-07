@@ -1,15 +1,34 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../lib/supabase";
 import { parseLukoilRows, summarize } from "../lib/lukoilParser.ts";
-import type { ParseResult } from "../lib/lukoilParser.ts";
+import type { LukoilRow, ParseResult } from "../lib/lukoilParser.ts";
 import { Notice, errText, fmt, fmtTs, readSheetRows } from "../lib/ui";
 
 interface ImportResult {
   total: number;
   inserted: number;
+  updated: number;
   duplicates: number;
+  excluded_rows: number;
   matched_rows: number;
   unmatched_rows: number;
+}
+
+interface FuelCard {
+  card_no: string;
+  plate: string;
+  valid_from: string;
+  valid_to: string | null;
+  count_in_allocation: boolean;
+}
+
+// Колата за реда: първо по картата (към датата), после по рег. номера от файла. Същото правило е в import_refuels.
+function resolve(r: LukoilRow, cards: Map<string, FuelCard>) {
+  const c = r.card ? cards.get(r.card) : undefined;
+  const day = r.ts.slice(0, 10);
+  if (c && day >= c.valid_from && (!c.valid_to || day <= c.valid_to))
+    return { plate: c.plate, byCard: c.plate !== r.plate, excluded: !c.count_in_allocation };
+  return { plate: r.plate, byCard: false, excluded: false };
 }
 
 export default function LukoilImport() {
@@ -20,12 +39,17 @@ export default function LukoilImport() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<ImportResult | null>(null);
   const [onlyOurs, setOnlyOurs] = useState(true);
+  const [cards, setCards] = useState<Map<string, FuelCard>>(new Map());
 
   useEffect(() => {
     supabase
       .from("vehicles")
       .select("plate")
       .then(({ data }) => setKnown(new Set((data ?? []).map((r: { plate: string }) => r.plate))));
+    supabase
+      .from("fuel_cards")
+      .select("card_no,plate,valid_from,valid_to,count_in_allocation")
+      .then(({ data }) => setCards(new Map(((data ?? []) as FuelCard[]).map((c) => [c.card_no, c]))));
   }, []);
 
   async function onFile(f: File | undefined) {
@@ -45,21 +69,25 @@ export default function LukoilImport() {
 
   const sum = useMemo(() => (res ? summarize(res) : null), [res]);
 
+  const resolved = useMemo(() => (res?.rows ?? []).map((r) => ({ r, ...resolve(r, cards) })), [res, cards]);
+
   // По фирми: наши / чужди редове
   const byCompany = useMemo(() => {
     const m = new Map<string, { ours: number; foreign: number; liters: number }>();
-    for (const r of res?.rows ?? []) {
+    for (const { r, plate } of resolved) {
       const k = r.company ?? "(без фирма)";
       const s = m.get(k) ?? { ours: 0, foreign: 0, liters: 0 };
-      if (known.has(r.plate)) s.ours++;
+      if (known.has(plate)) s.ours++;
       else s.foreign++;
       s.liters += r.liters;
       m.set(k, s);
     }
     return [...m];
-  }, [res, known]);
+  }, [resolved, known]);
 
-  const rows = (res?.rows ?? []).filter((r) => !onlyOurs || known.has(r.plate));
+  const rows = resolved.filter((x) => !onlyOurs || known.has(x.plate));
+  const byCardCount = resolved.filter((x) => x.byCard).length;
+  const excludedCount = resolved.filter((x) => x.excluded).length;
 
   async function doImport() {
     if (!res) return;
@@ -97,8 +125,20 @@ export default function LukoilImport() {
 
           {sum.nonFuel.length > 0 && (
             <Notice kind="warn">
-              Непаливни покупки (не влизат в разхода):{" "}
+              Не се импортират (AdBlue и стоки):{" "}
               {sum.nonFuel.map((r) => `${r.plate_raw} – ${r.product} ${fmt(r.amount)}`).join("; ")}
+            </Notice>
+          )}
+          {res.merged.length > 0 && (
+            <Notice kind="warn">
+              Повтарящи се бонове (карта + бон + стока) — количествата са събрани в един ред:{" "}
+              {res.merged.map((m) => `бон ${m.receipt_no} ${m.product}, редове ${m.source_rows.join(", ")} → ${fmt(m.liters)} л`).join("; ")}
+            </Notice>
+          )}
+          {(byCardCount > 0 || excludedCount > 0) && (
+            <Notice kind="warn">
+              {byCardCount > 0 && `${byCardCount} реда са свързани с кола по картата (номерът във файла е различен). `}
+              {excludedCount > 0 && `${excludedCount} реда са с карта, която не се брои в разпределението: записват се, но не влизат в „Заредено“.`}
             </Notice>
           )}
           {res.skipped.length > 0 && (
@@ -121,8 +161,9 @@ export default function LukoilImport() {
 
           {done ? (
             <Notice kind="ok">
-              Готово: записани {done.inserted} нови реда, {done.duplicates} вече ги имаше (повторно качване). За наши машини:{" "}
-              {done.matched_rows}, за непознати: {done.unmatched_rows}.
+              Готово: записани {done.inserted} нови реда, обновени {done.updated} (вече ги имаше)
+              {done.duplicates > 0 ? `, ${done.duplicates} без промяна` : ""}. За наши машини: {done.matched_rows}, за непознати:{" "}
+              {done.unmatched_rows}{done.excluded_rows > 0 ? `, не се броят по картата: ${done.excluded_rows}` : ""}.
             </Notice>
           ) : (
             <div className="toolbar">
@@ -147,9 +188,14 @@ export default function LukoilImport() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i} className={known.has(r.plate) ? "" : "dim"}>
-                    <td className="mono">{r.plate}{!known.has(r.plate) && <span className="tag">непозната</span>}</td>
+                {rows.map(({ r, plate, byCard, excluded }, i) => (
+                  <tr key={i} className={known.has(plate) && !excluded ? "" : "dim"}>
+                    <td className="mono">
+                      {plate}
+                      {!known.has(plate) && <span className="tag">непозната</span>}
+                      {byCard && <span className="tag" title={`Във файла: ${r.plate_raw}`}>по карта</span>}
+                      {excluded && <span className="tag">не се брои</span>}
+                    </td>
                     <td>{r.company}</td>
                     <td>{fmtTs(r.ts)}</td>
                     <td>{r.product}</td>

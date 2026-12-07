@@ -49,7 +49,7 @@ export default function Refuels() {
 
   const totals = useMemo(() => {
     const t: Record<string, number> = {};
-    for (const r of shown) t[r.fuel_category ?? "?"] = (t[r.fuel_category ?? "?"] ?? 0) + Number(r.liters);
+    for (const r of shown) if (!r.excluded_reason) t[r.fuel_category ?? "?"] = (t[r.fuel_category ?? "?"] ?? 0) + Number(r.liters);
     return t;
   }, [shown]);
 
@@ -119,14 +119,17 @@ export default function Refuels() {
               {shown.map((r) => {
                 const v = r.plate ? veh.get(r.plate) : undefined;
                 return (
-                <tr key={r.id} className={v ? "" : "dim"}>
+                <tr key={r.id} className={v && !r.excluded_reason ? "" : "dim"} title={r.excluded_reason ?? undefined}>
                   <td className="mono">{r.plate}</td>
                   <td className="nowrap">{v?.driver}</td>
                   <td>{v?.brand}</td>
                   <td>{v?.model_name}</td>
                   <td>{fmtTs(r.ts)}</td>
                   <td><span className={`cat cat-${r.fuel_category}`}>{r.product}</span></td>
-                  <td className="num">{fmt(r.liters)}</td>
+                  <td className="num">
+                    {fmt(r.liters)}
+                    {r.excluded_reason && <span className="tag">не се брои</span>}
+                  </td>
                   <td className="num">{fmt(r.amount)}</td>
                   <td>{r.station}</td>
                   <td>{r.company}</td>

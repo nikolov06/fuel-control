@@ -36,6 +36,7 @@ export interface Refuel {
   company: string | null;
   source: string | null;
   source_file: string | null;
+  excluded_reason: string | null;  // не се брои в "Заредено" (напр. картата е извън разпределението)
 }
 
 export interface UnmatchedRow {

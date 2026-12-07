@@ -99,7 +99,7 @@ export default function TripLog() {
       supabase.from("trip_days").select("*").eq("plate", plate).gte("day", from).lt("day", to),
       supabase.from("trip_months").select("*").eq("plate", plate).eq("month", month),
       supabase.from("trip_months").select("*").eq("plate", plate).eq("month", prev),
-      supabase.from("refuels").select("ts,liters,product,station,source,fuel_category").eq("plate", plate).gte("ts", from).lt("ts", to).order("ts"),
+      supabase.from("refuels").select("ts,liters,product,station,source,fuel_category,excluded_reason").eq("plate", plate).gte("ts", from).lt("ts", to).order("ts"),
     ]);
     const err = d.error || tm.error || pm.error || rf.error;
     if (err) setMsg({ kind: "err", text: errText(err) });
@@ -112,7 +112,8 @@ export default function TripLog() {
     setOdoStart(cur?.odometer_start != null ? String(cur.odometer_start) : prv?.odometer_start != null ? String(Number(prv.odometer_start) + Number(prv.km_total ?? 0)) : "");
     setOpening(cur?.opening_fuel != null ? String(cur.opening_fuel) : prv?.closing_fuel != null ? String(Math.round(Number(prv.closing_fuel) * 1000) / 1000) : "");
     setOpeningHint(prv?.closing_fuel != null ? `остатък от ${prev}: ${fmt(prv.closing_fuel, 3)} л` : "няма записан предходен месец — въведи остатъка ръчно");
-    setRefuels(((rf.data ?? []) as (RefuelLite & { fuel_category: string | null })[]).filter((r) => !["AdBlue", "Друго"].includes(r.fuel_category ?? "")));
+    setRefuels(((rf.data ?? []) as (RefuelLite & { fuel_category: string | null; excluded_reason: string | null })[])
+      .filter((r) => !["AdBlue", "Друго"].includes(r.fuel_category ?? "") && !r.excluded_reason));
     setDirty(false);
   }
   useEffect(() => {

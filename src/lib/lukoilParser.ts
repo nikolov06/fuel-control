@@ -28,8 +28,18 @@ export interface LukoilRow {
   source_row: number;          // ред в Excel (за справка при грешка)
 }
 
+export interface MergedKey {
+  card: string;
+  receipt_no: string;
+  product: string;
+  source_rows: number[];       // редове в Excel, които са събрани в един
+  liters: number;
+}
+
 export interface ParseResult {
-  rows: LukoilRow[];
+  rows: LukoilRow[];           // само гориво (Дизел, Бензин): това се импортира
+  nonFuel: LukoilRow[];        // AdBlue и стоки: показват се, но не се импортират
+  merged: MergedKey[];         // еднакъв ключ (карта, бон, стока) в един файл: количествата са събрани
   skipped: { row: number; reason: string; values: unknown[] }[];
   invoiceNo: string | null;
   invoiceDate: string | null;
@@ -94,6 +104,36 @@ const str = (v: unknown): string | null => {
   const s = String(v).trim();
   return s === "" ? null : s;
 };
+
+export const isFuel = (c: FuelCategory) => c === "Дизел" || c === "Бензин";
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// Редове с еднакъв ключ (карта, бон, стока) се събират в един: количество и стойност се сумират.
+// Така нито един реален ред не се губи тихо, а повторен импорт обновява същия запис.
+function mergeSameKey(rows: LukoilRow[]): { rows: LukoilRow[]; merged: MergedKey[] } {
+  const out: LukoilRow[] = [];
+  const byKey = new Map<string, { row: LukoilRow; src: number[] }>();
+  for (const r of rows) {
+    if (!r.card || !r.receipt_no) { out.push(r); continue; }
+    const k = `${r.card}|${r.receipt_no}|${r.product}`;
+    const hit = byKey.get(k);
+    if (!hit) {
+      const row = { ...r };
+      byKey.set(k, { row, src: [r.source_row] });
+      out.push(row);
+      continue;
+    }
+    hit.src.push(r.source_row);
+    hit.row.liters = r2(hit.row.liters + r.liters);
+    hit.row.amount = hit.row.amount === null && r.amount === null ? null : r2((hit.row.amount ?? 0) + (r.amount ?? 0));
+    if (r.ts < hit.row.ts) hit.row.ts = r.ts;
+  }
+  const merged = [...byKey.values()].filter((x) => x.src.length > 1).map(({ row, src }) => ({
+    card: row.card!, receipt_no: row.receipt_no!, product: row.product, source_rows: src, liters: row.liters,
+  }));
+  return { rows: out, merged };
+}
 
 export function parseLukoilRows(sheet: unknown[][]): ParseResult {
   const rows: LukoilRow[] = [];
@@ -166,7 +206,11 @@ export function parseLukoilRows(sheet: unknown[][]): ParseResult {
     });
   });
 
-  return { rows, skipped, invoiceNo, invoiceDate, companies: [...companies] };
+  const fuel = mergeSameKey(rows.filter((r) => isFuel(r.fuel_category)));
+  return {
+    rows: fuel.rows, nonFuel: rows.filter((r) => !isFuel(r.fuel_category)), merged: fuel.merged,
+    skipped, invoiceNo, invoiceDate, companies: [...companies],
+  };
 }
 
 // Обобщение за екрана "Преглед преди импорт"
@@ -184,7 +228,7 @@ export function summarize(result: ParseResult) {
     byCategory: Object.fromEntries([...byCat].map(([k, v]) => [k, {
       ...v, liters: Math.round(v.liters * 100) / 100, amount: Math.round(v.amount * 100) / 100,
     }])),
-    nonFuel: result.rows.filter((r) => r.fuel_category === "Друго"),
+    nonFuel: result.nonFuel,
     skipped: result.skipped.length,
   };
 }
