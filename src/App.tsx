@@ -102,7 +102,7 @@ export default function App() {
   const [closed, setClosed] = useState<Record<string, boolean>>(() => loadPref("menu.closed", {}));
 
   useEffect(() => {
-    document.title = "Гориво и застраховки";
+    document.title = "Fleet Management";
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setReady(true);
@@ -135,7 +135,7 @@ export default function App() {
     <div className={`layout${collapsed ? " menu-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          {!collapsed && <span>Kristera</span>}
+          {!collapsed && <span>Fleet Management</span>}
           <button className="menu-toggle" onClick={() => setCollapsed((c) => !c)} title={collapsed ? "Разгъни менюто" : "Сгъни менюто"}>
             {collapsed ? "»" : "«"}
           </button>
@@ -173,6 +173,7 @@ export default function App() {
         </nav>
 
         <div className="user">
+          {!collapsed && <div className="company">Кристера Агро ЕООД</div>}
           {!collapsed && <div className="small muted">{session.user.email}</div>}
           <button className="btn small" onClick={() => supabase.auth.signOut()} title="Изход">
             {collapsed ? "⏻" : "Изход"}

@@ -21,7 +21,8 @@ export default function Login() {
   return (
     <div className="login-wrap">
       <form className="login-card" onSubmit={submit}>
-        <h1>⛽ Контрол на горивото</h1>
+        <h1>Fleet Management</h1>
+        <p className="muted" style={{ marginTop: -6 }}>Кристера Агро ЕООД</p>
         <label>
           Имейл
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
