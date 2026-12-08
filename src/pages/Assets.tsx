@@ -55,8 +55,32 @@ async function loadPaged<T>(build: (a: number, b: number) => PromiseLike<{ data:
   }
 }
 
-type Filter = { category: string; company: string; status: string; cover: string; type: string };
-const emptyFilter: Filter = { category: "", company: "", status: "active", cover: "", type: "" };
+// ---------- Колони: филтър под всяка колона и сортиране с клик на заглавието ----------
+type ColKey = "category" | "reg_no" | "asset_type" | "name" | "company" | "status" | "mtplTo" | "cascoTo" | "otherTo" | "sumInsured" | "policies";
+interface Col {
+  key: ColKey;
+  label: string;
+  filter: "select" | "text" | "cover" | "none";
+  num?: boolean;
+  text: (r: Row) => string;
+  sortVal?: (r: Row) => string | number;
+}
+const cover = (d: string | null) => (d ? fmtDate(d) : "");
+const COLS: Col[] = [
+  { key: "category", label: "Категория", filter: "select", text: (r) => CATEGORY_LABEL[r.category] },
+  { key: "reg_no", label: "Рег. №", filter: "text", text: (r) => r.reg_no ?? "" },
+  { key: "asset_type", label: "Вид", filter: "select", text: (r) => r.asset_type ?? "" },
+  { key: "name", label: "Марка / описание", filter: "text", text: (r) => r.name },
+  { key: "company", label: "Фирма", filter: "select", text: (r) => r.company ?? "" },
+  { key: "status", label: "Статус", filter: "select", text: (r) => STATUS_LABEL[r.status] },
+  { key: "mtplTo", label: "ГО до", filter: "cover", text: (r) => cover(r.mtplTo), sortVal: (r) => r.mtplTo ?? "" },
+  { key: "cascoTo", label: "КАСКО до", filter: "cover", text: (r) => cover(r.cascoTo), sortVal: (r) => r.cascoTo ?? "" },
+  { key: "otherTo", label: "Друга до", filter: "cover", text: (r) => cover(r.otherTo), sortVal: (r) => r.otherTo ?? "" },
+  { key: "sumInsured", label: "Застр. сума", filter: "none", num: true, text: (r) => fmt(r.sumInsured, 0), sortVal: (r) => r.sumInsured ?? -1 },
+  { key: "policies", label: "Полици", filter: "none", num: true, text: (r) => String(r.policies), sortVal: (r) => r.policies },
+];
+const EMPTY = "(празно)";
+const DEFAULT_FILTERS: Partial<Record<ColKey, string>> = { status: "активен" };
 
 export default function Assets() {
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -64,8 +88,9 @@ export default function Assets() {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
-  const [f, setF] = useState<Filter>(emptyFilter);
+  const [filters, setFilters] = useState<Partial<Record<ColKey, string>>>(DEFAULT_FILTERS);
   const [q, setQ] = useState("");
+  const [sort, setSort] = useState<{ key: ColKey; desc: boolean }>({ key: "category", desc: false });
   const [edit, setEdit] = useState<Asset | "new" | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -101,34 +126,51 @@ export default function Assets() {
     });
   }, [assets, covers]);
 
-  const opts = useMemo(() => {
-    const u = (fn: (r: Row) => string | null) => [...new Set(rows.map(fn).filter((x): x is string => !!x))].sort((a, b) => a.localeCompare(b, "bg"));
-    return { companies: u((r) => r.company), types: u((r) => r.asset_type) };
+  const options = useMemo(() => {
+    const o: Partial<Record<ColKey, string[]>> = {};
+    for (const c of COLS.filter((c) => c.filter === "select")) {
+      const vals = [...new Set(rows.map(c.text))].map((v) => v || EMPTY);
+      o[c.key] = vals.sort((a, b) => a.localeCompare(b, "bg"));
+    }
+    return o;
   }, [rows]);
 
   const filtered = useMemo(() => {
     const s = norm(q);
     const sr = normReg(q);
-    return rows.filter((r) =>
-      (!f.category || r.category === f.category) &&
-      (!f.company || r.company === f.company) &&
-      (!f.status || r.status === f.status) &&
-      (!f.type || r.asset_type === f.type) &&
-      (!f.cover ||
-        (f.cover === "none" && !r.mtplTo && !r.cascoTo && !r.otherTo) ||
-        (f.cover === "no_mtpl" && !r.mtplTo) ||
-        (f.cover === "mtpl" && !!r.mtplTo) ||
-        (f.cover === "casco" && !!r.cascoTo) ||
-        (f.cover === "no_policies" && r.policies === 0)) &&
-      (!s || (r.reg_no ?? "").includes(sr) || norm(`${r.name} ${r.asset_type ?? ""} ${r.note ?? ""} ${r.crop ?? ""}`).includes(s)),
-    ).sort((a, b) => a.category.localeCompare(b.category) || (a.reg_no ?? "~").localeCompare(b.reg_no ?? "~") || a.name.localeCompare(b.name, "bg"));
-  }, [rows, f, q]);
+    const active = COLS.filter((c) => filters[c.key]);
+    const out = rows.filter((r) => {
+      if (s && !(r.reg_no ?? "").includes(sr) && !norm(`${r.name} ${r.asset_type ?? ""} ${r.note ?? ""} ${r.crop ?? ""}`).includes(s)) return false;
+      for (const c of active) {
+        const f = filters[c.key]!;
+        const v = c.text(r);
+        if (c.filter === "select") { if ((v || EMPTY) !== f) return false; }
+        else if (c.filter === "cover") { if (f === "валидна" ? !v : !!v) return false; }
+        else if (!norm(v).includes(norm(f)) && !(c.key === "reg_no" && v.includes(normReg(f)))) return false;
+      }
+      return true;
+    });
+    const col = COLS.find((c) => c.key === sort.key)!;
+    const val = col.sortVal ?? col.text;
+    out.sort((a, b) => {
+      const x = val(a), y = val(b);
+      // празните винаги най-отдолу
+      if (x === "" && y !== "") return 1;
+      if (y === "" && x !== "") return -1;
+      const d = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), "bg", { numeric: true });
+      return sort.desc ? -d : d;
+    });
+    return out;
+  }, [rows, filters, q, sort]);
 
   const byCat = useMemo(() => {
     const m = new Map<AssetCategory, number>();
     for (const r of filtered) m.set(r.category, (m.get(r.category) ?? 0) + 1);
     return m;
   }, [filtered]);
+
+  const setFilter = (k: ColKey, v: string) => setFilters((f) => ({ ...f, [k]: v || undefined }));
+  const onSort = (k: ColKey) => setSort((s) => ({ key: k, desc: s.key === k ? !s.desc : false }));
 
   function exportXlsx() {
     downloadXlsx(filtered.map((r) => ({
@@ -143,56 +185,24 @@ export default function Assets() {
   if (loading && !assets.length) return <p className="muted">Зареждане…</p>;
   if (err) return <Notice kind="err">{err}</Notice>;
 
-  const anyFilter = q || JSON.stringify(f) !== JSON.stringify(emptyFilter);
+  const anyFilter = q || JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS);
 
   return (
     <div>
       <div className="page-head"><h2>Активи</h2></div>
       <p className="muted small">
         Всичко, което се застрахова. Колите и камионите идват от „Машини“ (горивото) и там се добавят; тук им се сменя само категорията.
-        Видът („Товарен автомобил“, „Колесен трактор“…) е както в счетоводството.
+        Видът („Товарен автомобил“, „Колесен трактор“…) е както в счетоводството. Клик на заглавие сортира; втори клик обръща реда.
       </p>
 
       <div className="toolbar">
         <button className="btn primary" onClick={() => setEdit("new")}>+ Нов актив</button>
         <label>Търсене (рег. №, марка, вид, бележка)
-          <input value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 240 }} />
+          <input value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 260 }} />
         </label>
-        <label>Категория
-          <select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
-            <option value="">всички</option>
-            {Object.entries(CATEGORY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </label>
-        <label>Фирма
-          <select value={f.company} onChange={(e) => setF({ ...f, company: e.target.value })}>
-            <option value="">всички</option>
-            {opts.companies.map((c) => <option key={c}>{c}</option>)}
-          </select>
-        </label>
-        <label>Вид
-          <select value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })} style={{ maxWidth: 200 }}>
-            <option value="">всички</option>
-            {opts.types.map((c) => <option key={c}>{c}</option>)}
-          </select>
-        </label>
-        <label>Статус
-          <select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
-            <option value="">всички</option>
-            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </label>
-        <label>Покритие днес
-          <select value={f.cover} onChange={(e) => setF({ ...f, cover: e.target.value })}>
-            <option value="">всички</option>
-            <option value="mtpl">с валидна ГО</option>
-            <option value="no_mtpl">без валидна ГО</option>
-            <option value="casco">с валидно КАСКО</option>
-            <option value="none">без никаква валидна полица</option>
-            <option value="no_policies">никога не е застрахован</option>
-          </select>
-        </label>
-        {anyFilter && <button className="btn" onClick={() => { setF({ ...emptyFilter, status: "" }); setQ(""); }}>Изчисти</button>}
+        <button className="btn" onClick={() => setFilters({ ...DEFAULT_FILTERS, mtplTo: "няма" })}>Без валидна ГО</button>
+        <button className="btn" onClick={() => setFilters({ ...DEFAULT_FILTERS, mtplTo: "няма", cascoTo: "няма", otherTo: "няма" })}>Без никаква полица днес</button>
+        {anyFilter && <button className="btn" onClick={() => { setFilters(DEFAULT_FILTERS); setQ(""); }}>Изчисти филтрите</button>}
         <button className="btn" onClick={exportXlsx}>Свали в Excel</button>
       </div>
 
@@ -207,26 +217,51 @@ export default function Assets() {
         <table className="grid compact">
           <thead>
             <tr>
-              <th>Категория</th><th>Рег. №</th><th>Вид</th><th>Марка / описание</th><th>Фирма</th><th>Статус</th>
-              <th>ГО до</th><th>КАСКО до</th><th>Друга до</th><th className="num">Застр. сума</th><th className="num">Полици</th><th></th>
+              {COLS.map((c) => (
+                <th key={c.key} className={c.num ? "num" : ""} style={{ cursor: "pointer", whiteSpace: "nowrap" }} onClick={() => onSort(c.key)}>
+                  {c.label}{sort.key === c.key ? (sort.desc ? " ▼" : " ▲") : ""}
+                </th>
+              ))}
+              <th></th>
+            </tr>
+            <tr>
+              {COLS.map((c) => (
+                <th key={c.key} style={{ padding: "3px 4px" }}>
+                  {c.filter === "select" && (
+                    <select value={filters[c.key] ?? ""} onChange={(e) => setFilter(c.key, e.target.value)} style={{ width: "100%", maxWidth: 180, fontSize: 12 }}>
+                      <option value="">всички</option>
+                      {options[c.key]!.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  )}
+                  {c.filter === "cover" && (
+                    <select value={filters[c.key] ?? ""} onChange={(e) => setFilter(c.key, e.target.value)} style={{ fontSize: 12 }}>
+                      <option value="">всички</option>
+                      <option value="валидна">валидна</option>
+                      <option value="няма">няма</option>
+                    </select>
+                  )}
+                  {c.filter === "text" && (
+                    <input value={filters[c.key] ?? ""} onChange={(e) => setFilter(c.key, e.target.value)} placeholder="съдържа…" style={{ width: "100%", minWidth: 80, fontSize: 12 }} />
+                  )}
+                </th>
+              ))}
+              <th></th>
             </tr>
           </thead>
           <tbody>
             {filtered.slice(0, 1500).map((r) => (
               <tr key={r.id} className={r.status === "sold" || r.status === "scrapped" ? "dim" : ""}>
-                <td>{CATEGORY_LABEL[r.category]}</td>
-                <td className="mono">{r.reg_no}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{CATEGORY_LABEL[r.category]}</td>
+                <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.reg_no}</td>
                 <td>{r.asset_type}</td>
                 <td>{r.name}{r.season && <span className="tag">{r.season}</span>}</td>
                 <td className="small">{r.company}</td>
                 <td>{r.status !== "active" ? <span className="tag">{STATUS_LABEL[r.status]}{r.status_date ? ` ${fmtDate(r.status_date)}` : ""}</span> : ""}</td>
-                <td>{r.mtplTo ? fmtDate(r.mtplTo) : r.policies && ["car", "truck", "machinery"].includes(r.category) && r.status === "active" ? <span className="pay pay-overdue">няма</span> : ""}</td>
-                <td>{fmtDate(r.cascoTo)}</td>
-                <td>{fmtDate(r.otherTo)}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{r.mtplTo ? fmtDate(r.mtplTo) : r.policies && ["car", "truck", "machinery"].includes(r.category) && r.status === "active" ? <span className="pay pay-overdue">няма</span> : ""}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{fmtDate(r.cascoTo)}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{fmtDate(r.otherTo)}</td>
                 <td className="num">{fmt(r.sumInsured, 0)}</td>
-                <td className="num">
-                  {r.policies ? <a href={`#insurance/policies`} title="Търси в „Полици“ по рег. №">{r.policies}</a> : <span className="muted">0</span>}
-                </td>
+                <td className="num">{r.policies || <span className="muted">0</span>}</td>
                 <td><button className="btn small" onClick={() => setEdit(r)}>Редактирай</button></td>
               </tr>
             ))}
@@ -236,7 +271,7 @@ export default function Assets() {
       {filtered.length > 1500 && <p className="muted small">Показани са първите 1500. Експортът е за всички.</p>}
 
       {edit && (
-        <AssetForm asset={edit === "new" ? null : edit} companies={opts.companies} types={opts.types}
+        <AssetForm asset={edit === "new" ? null : edit} companies={options.company?.filter((x) => x !== EMPTY) ?? []} types={options.asset_type?.filter((x) => x !== EMPTY) ?? []}
           canDelete={edit !== "new" && !(rows.find((r) => r.id === edit.id)?.policies)}
           onClose={() => setEdit(null)}
           onSaved={(m) => { setEdit(null); setMsg(m); setReload((n) => n + 1); }} />
