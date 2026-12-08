@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import InsuranceDues from "./InsuranceDues";
 import InsuranceImport from "./InsuranceImport";
+import InsurancePolicies from "./InsurancePolicies";
 
-// Застраховки: табове. Следват „Полици“ и „Активи“.
-type Tab = "dues" | "import";
+// Застраховки: табове. Следва „Активи“.
+type Tab = "dues" | "policies" | "import";
 
 const TABS: { id: Tab; label: string; hash: string }[] = [
   { id: "dues", label: "Падежи по месеци", hash: "#insurance/dues" },
+  { id: "policies", label: "Полици", hash: "#insurance/policies" },
   { id: "import", label: "Импорт от Excel", hash: "#insurance/import" },
 ];
 
@@ -37,6 +39,7 @@ export default function Insurance() {
         ))}
       </div>
       {tab === "dues" && <InsuranceDues />}
+      {tab === "policies" && <InsurancePolicies />}
       {tab === "import" && <InsuranceImport />}
     </div>
   );
