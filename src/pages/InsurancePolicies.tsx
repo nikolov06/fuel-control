@@ -4,6 +4,7 @@ import { CATEGORY_LABEL, POLICY_TYPE_LABEL } from "../lib/insuranceParser.ts";
 import type { AssetCategory, PolicyType } from "../lib/insuranceParser.ts";
 import { Notice, downloadXlsx, errText, fmt } from "../lib/ui";
 import { PAY_STATUS_LABEL, todayLocal } from "./InsuranceDues";
+import PolicyForm from "./PolicyForm";
 
 // Полици: таблица с филтър под всяка колона, сортиране с клик на заглавието,
 // разгъване на полица (обекти + вноски) и експорт на филтрираното в Excel.
@@ -120,6 +121,9 @@ export default function InsurancePolicies() {
   const [sort, setSort] = useState<{ key: ColKey; desc: boolean }>({ key: "valid_to", desc: true });
   const [open, setOpen] = useState<number | null>(null);
   const [inst, setInst] = useState<Record<number, Inst[]>>({});
+  const [reload, setReload] = useState(0);
+  const [form, setForm] = useState<{ mode: "new" | "edit" | "renew"; id: number | null } | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -133,7 +137,7 @@ export default function InsurancePolicies() {
       .then(([p, i]) => { setPolicies(p); setItems(i); })
       .catch((e) => setErr(errText(e)))
       .finally(() => setLoading(false));
-  }, []);
+  }, [reload]);
 
   const itemsByPolicy = useMemo(() => {
     const m = new Map<number, Item[]>();
@@ -251,6 +255,7 @@ export default function InsurancePolicies() {
   return (
     <div>
       <div className="toolbar">
+        <button className="btn primary" onClick={() => setForm({ mode: "new", id: null })}>+ Нова полица</button>
         <label>Търсене (полица, рег. №, марка, бележка)
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="напр. CB1518KE или JOHN DEERE" style={{ minWidth: 280 }} />
         </label>
@@ -260,6 +265,18 @@ export default function InsurancePolicies() {
         <button className="btn" onClick={exportPolicies}>Свали полиците</button>
         <button className="btn" onClick={exportItems}>Свали обектите</button>
       </div>
+
+      {saved && <Notice kind="ok">{saved}</Notice>}
+      {form && (
+        <PolicyForm mode={form.mode} policyId={form.id} onClose={() => setForm(null)}
+          onSaved={(id) => {
+            setSaved(form.mode === "edit" ? "Полицата е записана." : form.mode === "renew" ? "Подновената полица е записана." : "Новата полица е записана.");
+            setForm(null);
+            setInst({});
+            setOpen(id);
+            setReload((n) => n + 1);
+          }} />
+      )}
 
       <div className="stats">
         <div><b>{filtered.length}</b><span>полици{anyFilter ? ` от ${rows.length}` : ""}</span></div>
@@ -309,6 +326,10 @@ export default function InsurancePolicies() {
                 {open === r.id && (
                   <tr>
                     <td colSpan={COLS.length} style={{ background: "#fafbfc", padding: "10px 14px" }}>
+                      <div className="toolbar" style={{ marginTop: 0 }}>
+                        <button className="btn small" onClick={() => setForm({ mode: "edit", id: r.id })}>Редактирай / отбележи плащане</button>
+                        {!r.renewed && <button className="btn small" onClick={() => setForm({ mode: "renew", id: r.id })}>Поднови за следваща година</button>}
+                      </div>
                       <PolicyDetails p={r} items={itemsByPolicy.get(r.id) ?? []} inst={inst[r.id]} />
                     </td>
                   </tr>
