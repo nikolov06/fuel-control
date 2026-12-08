@@ -15,4 +15,11 @@ export const configError =
         ? `VITE_SUPABASE_ANON_KEY в .env.local не прилича на ключ (${key.length} знака). Копирай целия anon ключ от Supabase → Project Settings → API Keys. След промяна спри и пусни отново npm run dev.`
         : null;
 
+// Линк от покана или „Забравена парола“: адресът завършва на #access_token=…&type=invite|recovery.
+// Четем типа преди клиентът на Supabase да изчисти адреса.
+export const authLinkType: "invite" | "recovery" | null = (() => {
+  const m = typeof window !== "undefined" ? window.location.hash.match(/[#&]type=(invite|recovery)\b/) : null;
+  return m ? (m[1] as "invite" | "recovery") : null;
+})();
+
 export const supabase = createClient(url || "http://localhost", key || "missing");

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { supabase, configError } from "./lib/supabase";
+import { supabase, configError, authLinkType } from "./lib/supabase";
 import { Notice } from "./lib/ui";
 import Login from "./pages/Login";
 import Vehicles from "./pages/Vehicles";
@@ -13,6 +13,8 @@ import Netfleet from "./pages/Netfleet";
 import TripLog from "./pages/TripLog";
 import Insurance from "./pages/Insurance";
 import Assets from "./pages/Assets";
+import Users from "./pages/Users";
+import SetPassword from "./pages/SetPassword";
 import "./App.css";
 
 // Странично меню по секции. Всяка точка е адрес (#страница или #страница/подстраница).
@@ -66,15 +68,15 @@ function currentRoute(): string {
     h = LEGACY[h];
     history.replaceState(null, "", `#${h}`);
   }
-  return PAGES[h.split("/")[0]] ? h : "report";
+  return PAGES[h.split("/")[0]] || h === "users" ? h : "report";
 }
 
 /** Кой пункт от менюто е избран: точно съвпадение, иначе по първата част на адреса */
-function findItem(route: string): { section: Section; item: Item } {
-  for (const s of SECTIONS) for (const i of s.items) if (i.route === route) return { section: s, item: i };
+function findItem(route: string, sections: Section[]): { section: Section; item: Item } {
+  for (const s of sections) for (const i of s.items) if (i.route === route) return { section: s, item: i };
   const page = route.split("/")[0];
-  for (const s of SECTIONS) for (const i of s.items) if (i.route.split("/")[0] === page) return { section: s, item: i };
-  return { section: SECTIONS[0], item: SECTIONS[0].items[0] };
+  for (const s of sections) for (const i of s.items) if (i.route.split("/")[0] === page) return { section: s, item: i };
+  return { section: sections[0], item: sections[0].items[0] };
 }
 
 // Състоянието на менюто се помни в браузъра (ако localStorage не е достъпен, просто не се помни)
@@ -100,6 +102,8 @@ export default function App() {
   const [route, setRoute] = useState(currentRoute());
   const [collapsed, setCollapsed] = useState<boolean>(() => loadPref("menu.collapsed", false));
   const [closed, setClosed] = useState<Record<string, boolean>>(() => loadPref("menu.closed", {}));
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [needPassword, setNeedPassword] = useState<"invite" | "recovery" | null>(authLinkType);
 
   useEffect(() => {
     document.title = "Fleet Management";
@@ -107,7 +111,10 @@ export default function App() {
       setSession(data.session);
       setReady(true);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      setSession(s);
+      if (event === "PASSWORD_RECOVERY") setNeedPassword("recovery");
+    });
     const onHash = () => setRoute(currentRoute());
     window.addEventListener("hashchange", onHash);
     return () => {
@@ -115,6 +122,13 @@ export default function App() {
       window.removeEventListener("hashchange", onHash);
     };
   }, []);
+
+  // Роля на влезлия потребител (менюто „Потребители“ е само за админ)
+  useEffect(() => {
+    if (!session) return setIsAdmin(false);
+    supabase.from("app_users").select("role, active").eq("user_id", session.user.id).maybeSingle()
+      .then(({ data }) => setIsAdmin(!!data && data.role === "admin" && data.active));
+  }, [session]);
 
   useEffect(() => savePref("menu.collapsed", collapsed), [collapsed]);
   useEffect(() => savePref("menu.closed", closed), [closed]);
@@ -127,9 +141,15 @@ export default function App() {
     );
   if (!ready) return null;
   if (!session) return <Login />;
+  if (needPassword)
+    return <SetPassword email={session.user.email ?? ""} invite={needPassword === "invite"} onDone={() => setNeedPassword(null)} />;
 
-  const page = route.split("/")[0];
-  const { section: activeSection, item: activeItem } = findItem(route);
+  const sections = isAdmin
+    ? SECTIONS.map((s) => (s.id === "nomenclatures" ? { ...s, items: [...s.items, { route: "users", label: "Потребители" }] } : s))
+    : SECTIONS;
+
+  const page = route.split("/")[0] === "users" && !isAdmin ? "report" : route.split("/")[0];
+  const { section: activeSection, item: activeItem } = findItem(page === "users" ? "users" : route, sections);
 
   return (
     <div className={`layout${collapsed ? " menu-collapsed" : ""}`}>
@@ -142,7 +162,7 @@ export default function App() {
         </div>
 
         <nav>
-          {SECTIONS.map((s) => {
+          {sections.map((s) => {
             const isActive = s.id === activeSection.id;
             if (collapsed)
               return (
@@ -182,7 +202,7 @@ export default function App() {
       </aside>
       <main className="content" key={page}>
         <div className="crumb">{activeSection.label} › {activeItem.label}</div>
-        {PAGES[page]}
+        {page === "users" ? <Users myId={session.user.id} /> : PAGES[page]}
       </main>
     </div>
   );

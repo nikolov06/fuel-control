@@ -8,6 +8,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -16,6 +17,17 @@ export default function Login() {
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setBusy(false);
     if (error) setErr(error.message === "Invalid login credentials" ? "Грешен имейл или парола." : error.message);
+  }
+
+  async function forgot() {
+    setErr(null);
+    setInfo(null);
+    if (!email.trim()) return setErr("Въведи имейла си и натисни отново „Забравена парола“.");
+    setBusy(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+    setBusy(false);
+    if (error) setErr(`Имейлът не тръгна (${error.message}). Помоли администратора за линк за смяна на паролата.`);
+    else setInfo("Ако имейлът е регистриран, ще получиш линк за нова парола.");
   }
 
   return (
@@ -32,8 +44,12 @@ export default function Login() {
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
         </label>
         {err && <Notice kind="err">{err}</Notice>}
+        {info && <Notice kind="ok">{info}</Notice>}
         <button className="btn primary" type="submit" disabled={busy}>
           {busy ? "Влизане…" : "Вход"}
+        </button>
+        <button type="button" className="btn small" style={{ alignSelf: "center", border: 0, background: "none", color: "var(--muted)" }} onClick={forgot} disabled={busy}>
+          Забравена парола?
         </button>
       </form>
     </div>
