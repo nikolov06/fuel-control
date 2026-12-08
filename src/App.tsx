@@ -59,6 +59,9 @@ const PAGES: Record<string, ReactNode> = {
   assets: <Assets />,
 };
 
+// Час за автоматично излизане (местно време)
+const LOGOUT_HOUR = 23;
+
 // Стари адреси -> новия екран за импорт със съответния таб
 const LEGACY: Record<string, string> = { lukoil: "import", manual: "import/manual", insurance: "insurance/dues" };
 
@@ -128,6 +131,22 @@ export default function App() {
     if (!session) return setIsAdmin(false);
     supabase.from("app_users").select("role, active").eq("user_id", session.user.id).maybeSingle()
       .then(({ data }) => setIsAdmin(!!data && data.role === "admin" && data.active));
+  }, [session]);
+
+  // Автоматично излизане всяка вечер в 23:00: сесия, започнала преди последните 23:00, се прекратява.
+  useEffect(() => {
+    if (!session) return;
+    const check = () => {
+      const now = new Date();
+      const cutoff = new Date(now);
+      cutoff.setHours(LOGOUT_HOUR, 0, 0, 0);
+      if (now < cutoff) cutoff.setDate(cutoff.getDate() - 1);
+      const signedIn = session.user.last_sign_in_at ? new Date(session.user.last_sign_in_at) : null;
+      if (signedIn && signedIn < cutoff) supabase.auth.signOut();
+    };
+    check();
+    const t = window.setInterval(check, 60_000);
+    return () => window.clearInterval(t);
   }, [session]);
 
   useEffect(() => savePref("menu.collapsed", collapsed), [collapsed]);
