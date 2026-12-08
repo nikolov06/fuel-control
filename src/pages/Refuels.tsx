@@ -81,7 +81,7 @@ export default function Refuels() {
   return (
     <div>
       <div className="page-head">
-        <h2>Зареждания</h2>
+        <h2>Списък зареждания</h2>
         <span className="muted">{shown.length} реда</span>
       </div>
       <div className="toolbar">

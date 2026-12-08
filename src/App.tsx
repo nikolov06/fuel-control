@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase, configError } from "./lib/supabase";
 import { Notice } from "./lib/ui";
@@ -13,49 +14,107 @@ import TripLog from "./pages/TripLog";
 import Insurance from "./pages/Insurance";
 import "./App.css";
 
-const PAGES = [
-  { id: "report", label: "Месечна справка", icon: "📊", el: <MonthlyReport /> },
-  { id: "import", label: "Импорт на зареждания", icon: "⛽", el: <RefuelImport /> },
-  { id: "refuels", label: "Зареждания", icon: "🧾", el: <Refuels /> },
-  { id: "unmatched", label: "Неразпознати", icon: "❓", el: <Unmatched /> },
-  { id: "trips", label: "Пътни листове", icon: "🗒️", el: <TripLog /> },
-  { id: "vehicles", label: "Машини", icon: "🚗", el: <Vehicles /> },
-  { id: "netfleet", label: "Нетера (GPS)", icon: "📡", el: <Netfleet /> },
-  { id: "insurance", label: "Застраховки", icon: "🛡️", el: <Insurance /> },
+// Странично меню по секции. Всяка точка е адрес (#страница или #страница/подстраница).
+interface Item { route: string; label: string }
+interface Section { id: string; label: string; icon: string; items: Item[] }
+
+const SECTIONS: Section[] = [
+  {
+    id: "fuel", label: "Гориво", icon: "⛽", items: [
+      { route: "report", label: "Месечна справка" },
+      { route: "import", label: "Импорт на зареждания" },
+      { route: "refuels", label: "Списък зареждания" },
+      { route: "unmatched", label: "Неразпознати" },
+      { route: "trips", label: "Пътни листове" },
+      { route: "netfleet", label: "Нетера (GPS)" },
+    ],
+  },
+  {
+    id: "insurance", label: "Застраховки", icon: "🛡️", items: [
+      { route: "insurance/dues", label: "Падежи по месеци" },
+      { route: "insurance/policies", label: "Полици" },
+      { route: "insurance/import", label: "Импорт от Excel" },
+    ],
+  },
+  {
+    id: "nomenclatures", label: "Номенклатури", icon: "📚", items: [
+      { route: "vehicles", label: "Машини" },
+    ],
+  },
 ];
 
-// Стари адреси -> новия екран за импорт със съответния таб
-const LEGACY: Record<string, string> = { lukoil: "import", manual: "import/manual" };
+const PAGES: Record<string, ReactNode> = {
+  report: <MonthlyReport />,
+  import: <RefuelImport />,
+  refuels: <Refuels />,
+  unmatched: <Unmatched />,
+  trips: <TripLog />,
+  netfleet: <Netfleet />,
+  insurance: <Insurance />,
+  vehicles: <Vehicles />,
+};
 
-function currentPage(): string {
+// Стари адреси -> новия екран за импорт със съответния таб
+const LEGACY: Record<string, string> = { lukoil: "import", manual: "import/manual", insurance: "insurance/dues" };
+
+function currentRoute(): string {
   let h = window.location.hash.replace("#", "");
   if (LEGACY[h]) {
     h = LEGACY[h];
     history.replaceState(null, "", `#${h}`);
   }
-  const id = h.split("/")[0];
-  return PAGES.some((p) => p.id === id) ? id : "report";
+  return PAGES[h.split("/")[0]] ? h : "report";
+}
+
+/** Кой пункт от менюто е избран: точно съвпадение, иначе по първата част на адреса */
+function findItem(route: string): { section: Section; item: Item } {
+  for (const s of SECTIONS) for (const i of s.items) if (i.route === route) return { section: s, item: i };
+  const page = route.split("/")[0];
+  for (const s of SECTIONS) for (const i of s.items) if (i.route.split("/")[0] === page) return { section: s, item: i };
+  return { section: SECTIONS[0], item: SECTIONS[0].items[0] };
+}
+
+// Състоянието на менюто се помни в браузъра (ако localStorage не е достъпен, просто не се помни)
+function loadPref<T>(key: string, def: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? def : (JSON.parse(v) as T);
+  } catch {
+    return def;
+  }
+}
+function savePref(key: string, v: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(v));
+  } catch {
+    /* няма значение */
+  }
 }
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(false);
-  const [page, setPage] = useState(currentPage());
+  const [route, setRoute] = useState(currentRoute());
+  const [collapsed, setCollapsed] = useState<boolean>(() => loadPref("menu.collapsed", false));
+  const [closed, setClosed] = useState<Record<string, boolean>>(() => loadPref("menu.closed", {}));
 
   useEffect(() => {
-    document.title = "Контрол на горивото";
+    document.title = "Гориво и застраховки";
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setReady(true);
     });
     const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
-    const onHash = () => setPage(currentPage());
+    const onHash = () => setRoute(currentRoute());
     window.addEventListener("hashchange", onHash);
     return () => {
       sub.subscription.unsubscribe();
       window.removeEventListener("hashchange", onHash);
     };
   }, []);
+
+  useEffect(() => savePref("menu.collapsed", collapsed), [collapsed]);
+  useEffect(() => savePref("menu.closed", closed), [closed]);
 
   if (configError)
     return (
@@ -66,29 +125,60 @@ export default function App() {
   if (!ready) return null;
   if (!session) return <Login />;
 
-  const active = PAGES.find((p) => p.id === page) ?? PAGES[0];
+  const page = route.split("/")[0];
+  const { section: activeSection, item: activeItem } = findItem(route);
 
   return (
-    <div className="layout">
+    <div className={`layout${collapsed ? " menu-collapsed" : ""}`}>
       <aside className="sidebar">
-        <div className="brand">⛽ Гориво</div>
+        <div className="brand">
+          {!collapsed && <span>Kristera</span>}
+          <button className="menu-toggle" onClick={() => setCollapsed((c) => !c)} title={collapsed ? "Разгъни менюто" : "Сгъни менюто"}>
+            {collapsed ? "»" : "«"}
+          </button>
+        </div>
+
         <nav>
-          {PAGES.map((p) => (
-            <a key={p.id} href={`#${p.id}`} className={p.id === active.id ? "active" : ""}>
-              <span className="ico">{p.icon}</span>
-              {p.label}
-            </a>
-          ))}
+          {SECTIONS.map((s) => {
+            const isActive = s.id === activeSection.id;
+            if (collapsed)
+              return (
+                <a key={s.id} href={`#${s.items[0].route}`} className={`rail-item${isActive ? " active" : ""}`} title={s.label}>
+                  <span className="ico">{s.icon}</span>
+                </a>
+              );
+            const open = !closed[s.id] || isActive;
+            return (
+              <div key={s.id} className="menu-section">
+                <button className={`section-head${isActive ? " current" : ""}`} onClick={() => setClosed((c) => ({ ...c, [s.id]: open }))}>
+                  <span className="ico">{s.icon}</span>
+                  {s.label}
+                  <span className="chev">{open ? "▾" : "▸"}</span>
+                </button>
+                {open && (
+                  <div className="section-items">
+                    {s.items.map((i) => (
+                      <a key={i.route} href={`#${i.route}`} className={i.route === activeItem.route ? "active" : ""}>
+                        {i.label}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </nav>
+
         <div className="user">
-          <div className="small muted">{session.user.email}</div>
-          <button className="btn small" onClick={() => supabase.auth.signOut()}>
-            Изход
+          {!collapsed && <div className="small muted">{session.user.email}</div>}
+          <button className="btn small" onClick={() => supabase.auth.signOut()} title="Изход">
+            {collapsed ? "⏻" : "Изход"}
           </button>
         </div>
       </aside>
-      <main className="content" key={active.id}>
-        {active.el}
+      <main className="content" key={page}>
+        <div className="crumb">{activeSection.label} › {activeItem.label}</div>
+        {PAGES[page]}
       </main>
     </div>
   );
