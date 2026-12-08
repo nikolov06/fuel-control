@@ -3,6 +3,7 @@ import { supabase } from "../lib/supabase";
 import { CATEGORY_LABEL, POLICY_TYPE_LABEL, parseInsuranceRows } from "../lib/insuranceParser.ts";
 import type { AssetCategory, InsParseResult, PolicyType } from "../lib/insuranceParser.ts";
 import { Notice, downloadXlsx, errText, fmt, readSheetRows } from "../lib/ui";
+import { todayLocal } from "./InsuranceDues";
 
 interface ImportResult {
   replaced_policies: number;
@@ -15,7 +16,6 @@ interface ImportResult {
   renewals_linked: number;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
 const fmtDate = (d: string) => d.split("-").reverse().join(".");
 
 export default function InsuranceImport() {
@@ -25,7 +25,7 @@ export default function InsuranceImport() {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<ImportResult | null>(null);
   const [assumePaid, setAssumePaid] = useState(true);
-  const [paidBefore, setPaidBefore] = useState(today());
+  const [paidBefore, setPaidBefore] = useState(todayLocal());
   const [existing, setExisting] = useState(0);
 
   useEffect(() => {

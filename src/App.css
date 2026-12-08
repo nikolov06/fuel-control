@@ -181,3 +181,14 @@ table.grid input.col-filter.active { background: #fff6bf; border-color: #e0c400;
 table.grid th.col-drag { cursor: grab; }
 table.grid th.col-drag:hover { background: #e7f2ec; }
 table.grid th.drop-before { box-shadow: inset 3px 0 0 var(--accent); background: #e7f2ec; }
+
+/* Застраховки */
+table.grid td.clickable { cursor: pointer; }
+table.grid td.clickable:hover { background: var(--accent-2); }
+.stats > div.stat-bad b { color: var(--err); }
+.pay { font-size: 11px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
+.pay-paid { background: var(--accent-2); color: #14532d; }
+.pay-partial, .pay-due_soon { background: var(--warn-bg); color: var(--warn); }
+.pay-overdue { background: var(--err-bg); color: var(--err); font-weight: 600; }
+.pay-planned { background: #eef0f3; color: var(--muted); }
+.pay-cancelled { background: #eef0f3; color: #9ca3af; text-decoration: line-through; }

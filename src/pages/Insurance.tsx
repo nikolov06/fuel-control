@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
+import InsuranceDues from "./InsuranceDues";
 import InsuranceImport from "./InsuranceImport";
 
-// Застраховки: табове. Следват „Падежи по месеци“, „Полици“, „Активи“.
-type Tab = "import";
+// Застраховки: табове. Следват „Полици“ и „Активи“.
+type Tab = "dues" | "import";
 
 const TABS: { id: Tab; label: string; hash: string }[] = [
+  { id: "dues", label: "Падежи по месеци", hash: "#insurance/dues" },
   { id: "import", label: "Импорт от Excel", hash: "#insurance/import" },
 ];
 
 function tabFromHash(): Tab {
   const sub = window.location.hash.split("/")[1];
-  return TABS.find((t) => t.id === sub)?.id ?? "import";
+  return TABS.find((t) => t.id === sub)?.id ?? "dues";
 }
 
 export default function Insurance() {
@@ -34,6 +36,7 @@ export default function Insurance() {
           </a>
         ))}
       </div>
+      {tab === "dues" && <InsuranceDues />}
       {tab === "import" && <InsuranceImport />}
     </div>
   );
