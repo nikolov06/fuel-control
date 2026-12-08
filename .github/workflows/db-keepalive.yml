@@ -1,0 +1,69 @@
+# Ежедневна лека заявка към Supabase, за да не се паузира проектът (Free план паузира след 7 дни без активност).
+# При грешка: issue „Keepalive на базата се провали – дата“.
+name: db-keepalive
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # всеки ден 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: db-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Заявка към Postgres (Session pooler)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::Липсва secret SUPABASE_DB_URL"; exit 1
+          fi
+          sudo apt-get install -y -qq postgresql-client >/dev/null
+          n=$(psql "$SUPABASE_DB_URL" -X -A -t -v ON_ERROR_STOP=1 -c 'select count(*) from public.vehicles')
+          echo "OK: public.vehicles има $n реда"
+
+      - name: Заявка през REST API
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then
+            echo "VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY не са зададени – пропускам REST заявката."; exit 0
+          fi
+          # С anon ключ и RLS отговорът е празен масив – важното е, че заявката минава през API-то.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "$SUPABASE_URL/rest/v1/vehicles?select=plate&limit=1")
+          echo "REST HTTP $code"
+          [ "$code" = "200" ] || { echo "::error::REST върна HTTP $code"; exit 1; }
+
+  notify:
+    needs: ping
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Issue при грешка
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          DAY=$(TZ=Europe/Sofia date +%F)
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search 'in:title "Keepalive на базата се провали"' --json number -q '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body "Пак неуспешно на $DAY: $RUN_URL"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "Keepalive на базата се провали – $DAY" \
+              --body "Workflow-ът db-keepalive не мина. Лог: $RUN_URL"
+          fi

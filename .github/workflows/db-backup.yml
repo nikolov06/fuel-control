@@ -1,0 +1,156 @@
+# Нощен backup на базата в Supabase: roles.sql, schema.sql, data.sql (gzip) + SHA256SUMS,
+# качени като GitHub Release в отделното частно хранилище BACKUP_REPO.
+# Пазят се последните KEEP архива; по-старите се трият заедно с тага, само след успешно качване.
+# Ако новият data.sql.gz е под MIN_RATIO_PCT % от предишния, workflow-ът спира и нищо не се трие.
+# При грешка: имейл от GitHub + issue „Нощният backup се провали – дата“ в това хранилище.
+# Същото като в crop-planner.
+name: db-backup
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # 00:00 UTC = 02:00 София (зима) / 03:00 (лято)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+env:
+  BACKUP_REPO: nikolov06/fleet-management-backups
+  PREFIX: fleet-management
+  KEEP: '30'
+  # Минимални размери (байтове, некомпресирани) – защита от празен дъмп
+  MIN_SCHEMA_BYTES: '30000'
+  MIN_DATA_BYTES: '200000'
+  # Новият data.sql.gz не може да е под този процент от предишния
+  MIN_RATIO_PCT: '70'
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Проверка на secrets
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_REPO_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+        run: |
+          [ -n "${SUPABASE_DB_URL:-}" ] || { echo "::error::Липсва secret SUPABASE_DB_URL"; exit 1; }
+          [ -n "${BACKUP_REPO_TOKEN:-}" ] || { echo "::error::Липсва secret BACKUP_REPO_TOKEN"; exit 1; }
+
+      - uses: supabase/setup-cli@v1
+        with:
+          # Фиксирана версия: с „latest“ setup-cli пита GitHub API и може да падне на „rate limit exceeded“.
+          version: 2.117.0
+
+      - name: Дъмп (roles, schema, data)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f out/roles.sql --role-only
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f out/schema.sql
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f out/data.sql --use-copy --data-only
+          ls -l out
+
+      - name: Проверка на съдържанието
+        run: |
+          set -euo pipefail
+          s=$(stat -c%s out/schema.sql); d=$(stat -c%s out/data.sql)
+          echo "schema.sql: $s B, data.sql: $d B"
+          [ "$s" -ge "$MIN_SCHEMA_BYTES" ] || { echo "::error::schema.sql е подозрително малък ($s B)"; exit 1; }
+          [ "$d" -ge "$MIN_DATA_BYTES" ] || { echo "::error::data.sql е подозрително малък ($d B)"; exit 1; }
+          for t in vehicles refuels assets ins_policies ins_installments app_users; do
+            grep -q "COPY \"public\".\"$t\"" out/data.sql || { echo "::error::data.sql няма данни за public.$t"; exit 1; }
+          done
+
+      - name: Компресиране
+        run: |
+          set -euo pipefail
+          DAY=$(TZ=Europe/Sofia date +%F)
+          echo "DAY=$DAY" >> "$GITHUB_ENV"
+          for f in roles schema data; do
+            gzip -9 -c "out/$f.sql" > "out/${PREFIX}_${DAY}_$f.sql.gz"
+          done
+          ( cd out && sha256sum ${PREFIX}_*.sql.gz > "${PREFIX}_${DAY}_SHA256SUMS" )
+          ls -l out
+
+      - name: Сравнение с предишния backup
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          new=$(stat -c%s "out/${PREFIX}_${DAY}_data.sql.gz")
+          prev_tag=$(gh release list -R "$BACKUP_REPO" --limit 100 --json tagName -q '.[].tagName' \
+                     | grep '^backup-' | grep -v "^backup-$DAY\$" | sort -r | head -n1 || true)
+          if [ -z "$prev_tag" ]; then
+            echo "Няма предишен backup – пропускам сравнението."; exit 0
+          fi
+          prev=$(gh release view "$prev_tag" -R "$BACKUP_REPO" --json assets \
+                 -q '.assets[] | select(.name | endswith("_data.sql.gz")) | .size')
+          echo "Предишен ($prev_tag): $prev B, нов: $new B"
+          if [ -n "$prev" ] && [ "$prev" -gt 0 ] && [ $(( new * 100 / prev )) -lt "$MIN_RATIO_PCT" ]; then
+            echo "::error::data.sql.gz ($new B) е под ${MIN_RATIO_PCT}% от предишния ($prev B, $prev_tag). Провери базата преди да се изтрият стари копия."
+            exit 1
+          fi
+
+      - name: Качване в ${{ env.BACKUP_REPO }}
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="backup-$DAY"
+          if gh release view "$tag" -R "$BACKUP_REPO" >/dev/null 2>&1; then
+            # повторно пускане в същия ден – заменя файловете
+            gh release upload "$tag" -R "$BACKUP_REPO" --clobber out/${PREFIX}_${DAY}_*
+          else
+            gh release create "$tag" -R "$BACKUP_REPO" --title "Backup $DAY" \
+              --notes "Автоматичен backup от ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}, run ${GITHUB_RUN_ID}." \
+              out/${PREFIX}_${DAY}_*
+          fi
+
+      - name: Проверка на контролните суми в Release-а
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p check && cd check
+          gh release download "backup-$DAY" -R "$BACKUP_REPO" --pattern "${PREFIX}_${DAY}_*"
+          sha256sum -c "${PREFIX}_${DAY}_SHA256SUMS"
+
+      - name: Изтриване на стари (пазят се последните ${{ env.KEEP }})
+        env:
+          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release list -R "$BACKUP_REPO" --limit 1000 --json tagName -q '.[].tagName' \
+            | grep '^backup-' | sort -r | tail -n +$(( KEEP + 1 )) \
+            | while read -r t; do
+                echo "Трия $t"
+                gh release delete "$t" -R "$BACKUP_REPO" --yes --cleanup-tag
+              done
+
+  notify:
+    needs: backup
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Issue „Нощният backup се провали“
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          DAY=$(TZ=Europe/Sofia date +%F)
+          open=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search 'in:title "Нощният backup се провали"' --json number -q '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" -R "$GITHUB_REPOSITORY" --body "Пак неуспешно на $DAY: $RUN_URL"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "Нощният backup се провали – $DAY" \
+              --body "Workflow-ът db-backup не мина. Лог: $RUN_URL"$'\n\n'"Затвори issue-то, когато backup-ът пак минава."
+          fi
