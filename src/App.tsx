@@ -12,6 +12,7 @@ import MonthlyReport from "./pages/MonthlyReport";
 import Netfleet from "./pages/Netfleet";
 import TripLog from "./pages/TripLog";
 import Insurance from "./pages/Insurance";
+import Assets from "./pages/Assets";
 import "./App.css";
 
 // Странично меню по секции. Всяка точка е адрес (#страница или #страница/подстраница).
@@ -39,6 +40,7 @@ const SECTIONS: Section[] = [
   {
     id: "nomenclatures", label: "Номенклатури", icon: "📚", items: [
       { route: "vehicles", label: "Машини" },
+      { route: "assets", label: "Активи" },
     ],
   },
 ];
@@ -52,6 +54,7 @@ const PAGES: Record<string, ReactNode> = {
   netfleet: <Netfleet />,
   insurance: <Insurance />,
   vehicles: <Vehicles />,
+  assets: <Assets />,
 };
 
 // Стари адреси -> новия екран за импорт със съответния таб
