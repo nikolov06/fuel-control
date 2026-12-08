@@ -277,7 +277,7 @@ function policyKey(v: unknown): string {
 
 function regFrom(v: unknown): string | null {
   const s = str(v);
-  if (!s) return null;
+  if (!s || /^(НЯМА|NO|-+|ПО ОПИС|БЕЗ( РЕГ.*)?)$/i.test(s.replace(/\s+/g, " ").trim())) return null;
   const ser = s.match(/СЕР\.?\s*№?\s*([\w-]+)/i);
   if (ser) return `SN-${ser[1].toUpperCase()}`;
   const first = s.split("/")[0];
@@ -317,7 +317,30 @@ export function parseInsuranceRows(rows: unknown[][]): InsParseResult {
 
     // ----- полица: нова или продължение -----
     let p: InsPolicy | undefined;
-    if ((premium === null || premium === 0) && no && lastByNo.has(no)) {
+    // Премията е на втория ред на полицата, а първият е без премия: попълва се първият
+    const prev = no ? lastByNo.get(no) : undefined;
+    const twin = premium !== null && premium !== 0 && prev && prev.premium === null
+      && prev.policy_type === policyType(str(r[C.type])) && prev.valid_from === toDate(r[C.from]) ? prev : undefined;
+    if (twin) {
+      p = twin;
+      p.source_rows.push(rowNo);
+      p.premium = Math.round(premium! * 100) / 100;
+      const n = Math.max(1, Math.round(num(r[C.count]) ?? 1));
+      const dates = [C.d1, C.d2, C.d3, C.d4].map((c) => toDate(r[c])).filter((d): d is string => !!d);
+      const ds = dates.length ? dates : [p.valid_from];
+      const cnt = Math.max(n, ds.length);
+      const step = Math.max(1, Math.floor(12 / cnt));
+      while (ds.length < cnt) ds.push(addMonths(ds[ds.length - 1], step));
+      const base = Math.round((p.premium / cnt) * 100) / 100;
+      p.installments_count = cnt;
+      p.installments = ds.map((d, k) => ({
+        seq: k + 1, due_date: d, cancelled: false,
+        amount: k === cnt - 1 ? Math.round((p!.premium! - base * (cnt - 1)) * 100) / 100 : base,
+      }));
+      // премахва предупреждението „полица без премия“ за първия ред
+      const w = review.findIndex((x) => x.row === p!.source_rows[0] && x.reason === "полица без премия");
+      if (w >= 0) review.splice(w, 1);
+    } else if ((premium === null || premium === 0) && no && lastByNo.has(no)) {
       p = lastByNo.get(no)!;
       p.source_rows.push(rowNo);
       if (noteText && !(p.note ?? "").includes(noteText)) p.note = [p.note, noteText].filter(Boolean).join("; ");
