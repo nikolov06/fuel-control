@@ -22,7 +22,8 @@ export const CHATGPT_PROMPT = `Прочети приложената застр�
 Залог до: (ДД.ММ.ГГГГ, ако има)
 Валидна от: ДД.ММ.ГГГГ
 Валидна до: ДД.ММ.ГГГГ
-Премия: (общата дължима премия с данъка, само число, напр. 1234,56)
+Премия: (ОБЩАТА ДЪЛЖИМА СУМА С ДАНЪКА, само число, напр. 1234,56)
+Данък: (данъкът върху премията, напр. „Данък по ЗДЗП“, само число; ако няма, остави празно)
 Валута: (EUR или BGN)
 Бележка:
 Обект: рег. № | вид | марка и модел или описание | застрахователна сума
@@ -31,6 +32,7 @@ export const CHATGPT_PROMPT = `Прочети приложената застр�
 Правила:
 - За всеки застрахован обект (машина, автомобил, сграда, култура) отделен ред „Обект:“. Ако няма рег. №, остави първото поле празно.
 - За всяка вноска по погасителния план отделен ред „Вноска:“. Ако е еднократно плащане, един ред.
+- „Застрахователна сума“ е стойността на обекта (напр. 92500), НЕ премията. Не я бъркай с премията.
 - Суми само като числа, без валута и без интервали между хилядите.
 - Дати само във вида ДД.ММ.ГГГГ.`;
 
@@ -46,7 +48,8 @@ export interface TextPolicy {
   pledge_until: string | null;
   valid_from: string | null;
   valid_to: string | null;
-  premium: number | null;
+  premium: number | null; // обща дължима сума С данъка
+  premium_tax: number | null; // данъкът (премията без данък = premium - premium_tax)
   note: string | null;
   items: { reg_no: string | null; asset_type: string | null; name: string | null; sum_insured: number | null }[];
   installments: { due_date: string; amount: number }[];
@@ -66,7 +69,7 @@ const KEYS: Record<string, string> = {
   "залог до": "pledge_until",
   "валидна от": "valid_from", "от": "valid_from", "начало": "valid_from",
   "валидна до": "valid_to", "до": "valid_to", "край": "valid_to",
-  "премия": "premium", "обща премия": "premium",
+  "премия": "premium", "обща премия": "premium", "данък": "tax", "данък по здзп": "tax",
   "валута": "currency",
   "бележка": "note",
   "обект": "item",
@@ -94,7 +97,7 @@ const TYPE_WORDS: [RegExp, PolicyType][] = [
 export function parsePolicyText(text: string): TextPolicy {
   const r: TextPolicy = {
     company: null, policy_type: null, type_raw: null, policy_no: null, insurer: null, broker: null, beneficiary: null,
-    loan_ref: null, pledge_until: null, valid_from: null, valid_to: null, premium: null, note: null,
+    loan_ref: null, pledge_until: null, valid_from: null, valid_to: null, premium: null, premium_tax: null, note: null,
     items: [], installments: [], warnings: [], recognized: 0,
   };
   let currency = "EUR";
@@ -123,6 +126,7 @@ export function parsePolicyText(text: string): TextPolicy {
       case "valid_from": r.valid_from = toDate(val); if (!r.valid_from) r.warnings.push(`Неразпозната дата „Валидна от“: ${val}`); break;
       case "valid_to": r.valid_to = toDate(val); if (!r.valid_to) r.warnings.push(`Неразпозната дата „Валидна до“: ${val}`); break;
       case "premium": r.premium = num(val); if (r.premium === null) r.warnings.push(`Неразпозната премия: ${val}`); break;
+      case "tax": r.premium_tax = num(val); break;
       case "currency": currency = /bgn|лв|лев/i.test(val) ? "BGN" : "EUR"; break;
       case "note": r.note = val; break;
       case "item": {
@@ -148,6 +152,7 @@ export function parsePolicyText(text: string): TextPolicy {
     if (r.premium !== null) {
       r.note = [r.note, `премия ${r.premium.toFixed(2)} лв`].filter(Boolean).join("; ");
       r.premium = conv(r.premium);
+      if (r.premium_tax !== null) r.premium_tax = conv(r.premium_tax);
     }
     const origSum = r.installments.reduce((a, i) => a + i.amount, 0);
     const origPremium = r.premium === null ? null : r.premium;

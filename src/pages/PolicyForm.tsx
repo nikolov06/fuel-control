@@ -24,7 +24,8 @@ export interface PolicyDraft {
   pledge_until: string;
   valid_from: string;
   valid_to: string;
-  premium: string;
+  premium: string; // обща дължима сума С данъка (това се плаща по вноските)
+  premium_tax: string; // в т.ч. данък
   status: "active" | "terminated" | "not_renewed";
   note: string;
   renewal_of: number | null;
@@ -55,7 +56,7 @@ interface InstRow {
 
 export const emptyDraft = (): PolicyDraft => ({
   id: null, policy_no: "", company: "", policy_type: "mtpl", type_raw: "", insurer: "", broker: "", beneficiary: "",
-  loan_ref: "", pledge_until: "", valid_from: "", valid_to: "", premium: "", status: "active", note: "", renewal_of: null,
+  loan_ref: "", pledge_until: "", valid_from: "", valid_to: "", premium: "", premium_tax: "", status: "active", note: "", renewal_of: null,
 });
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -132,10 +133,11 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
   useEffect(() => {
     if (!policyId) return;
     (async () => {
-      const [p, it, ins] = await Promise.all([
+      const [p, it, ins, tx] = await Promise.all([
         supabase.from("v_ins_policies").select("*").eq("id", policyId).single(),
         supabase.from("ins_policy_items").select("sum_insured,assets(id,reg_no,name,asset_type,category,company,status)").eq("policy_id", policyId),
         supabase.from("ins_installments").select("*").eq("policy_id", policyId).order("seq"),
+        supabase.from("ins_policies").select("premium_tax").eq("id", policyId).single(),
       ]);
       if (p.error) { setErr(errText(p.error)); setLoading(false); return; }
       const x = p.data as Record<string, unknown>;
@@ -146,6 +148,7 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
         company: s("company"), policy_type: s("policy_type") as PolicyType, type_raw: s("type_raw"),
         insurer: s("insurer"), broker: s("broker"), beneficiary: s("beneficiary"), loan_ref: s("loan_ref"), pledge_until: s("pledge_until"),
         valid_from: s("valid_from"), valid_to: s("valid_to"), premium: s("premium"),
+        premium_tax: tx.data?.premium_tax === null || tx.data?.premium_tax === undefined ? "" : String(tx.data.premium_tax),
         status: (s("status") || "active") as PolicyDraft["status"], note: mode === "edit" ? s("note") : "",
         renewal_of: mode === "renew" ? policyId : (x.renewal_of as number | null) ?? null,
       };
@@ -216,6 +219,7 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
       valid_from: t.valid_from ?? x.valid_from,
       valid_to: t.valid_to ?? x.valid_to,
       premium: t.premium !== null ? String(t.premium) : x.premium,
+      premium_tax: t.premium_tax !== null ? String(t.premium_tax) : t.premium !== null ? "" : x.premium_tax,
       note: t.note ?? x.note,
     }));
     // обекти: по рег. № от активите; другите — за създаване
@@ -306,7 +310,7 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
     if (inst.some((i) => !i.due_date || toNum(i.amount) === null)) return setErr("Всяка вноска трябва да има падеж и сума.");
     setBusy(true);
     const { data, error } = await supabase.rpc("ins_save_policy", {
-      p: { ...d, premium: d.premium ? toNum(d.premium) : null },
+      p: { ...d, premium: d.premium ? toNum(d.premium) : null, premium_tax: d.premium_tax ? toNum(d.premium_tax) : null },
       p_items: items.map((i) => ({ asset_id: i.asset.id, sum_insured: toNum(i.sum_insured) })),
       p_inst: inst.map((i) => ({
         due_date: i.due_date, amount: toNum(i.amount), paid_amount: toNum(i.paid_amount), paid_date: i.paid_date || null,
@@ -397,8 +401,15 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
               <label>Валидна до *
                 <input type="date" value={d.valid_to} onChange={(e) => set("valid_to", e.target.value)} />
               </label>
-              <label>Премия, EUR
+              <label title="Общата дължима сума по полицата, с данъка — това, което се плаща по вноските">Премия с данък, EUR
                 <input value={d.premium} onChange={(e) => set("premium", e.target.value)} style={{ width: 110 }} />
+              </label>
+              <label title="Данък по ЗДЗП (2%), включен в премията">в т.ч. данък
+                <input value={d.premium_tax} onChange={(e) => set("premium_tax", e.target.value)} style={{ width: 80 }} />
+              </label>
+              <label>Премия без данък
+                <input readOnly tabIndex={-1} value={toNum(d.premium) !== null && toNum(d.premium_tax) !== null ? fmt((toNum(d.premium) as number) - (toNum(d.premium_tax) as number)) : ""}
+                       style={{ width: 100, background: "#f3f4f3" }} />
               </label>
               <label>Статус
                 <select value={d.status} onChange={(e) => set("status", e.target.value as PolicyDraft["status"])}>

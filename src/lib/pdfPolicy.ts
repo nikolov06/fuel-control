@@ -70,7 +70,7 @@ function detectType(lines: string[], text: string): { type: PolicyType; raw: str
   const head = lines.slice(0, 25).join("\n");
   const tests: [RegExp, PolicyType][] = [
     [/гражданска\s+отговорност|third party liability/i, "mtpl"],
-    [/каско/i, "casco"],
+    [/каско|(?<![а-я])кас о(?![а-я])/i, "casco"],
     [/земеделски\s+култури|застрахована\s+култура/i, "crop"],
     [/пожар|имуществ|взлом|природни бедствия/i, "property"],
     [/злополука/i, "accident"],
@@ -81,6 +81,7 @@ function detectType(lines: string[], text: string): { type: PolicyType; raw: str
       if (m) {
         const line = src.split("\n").find((l) => re.test(l)) ?? "";
         const raw = line.replace(/^.*?(застраховка|за застраховане на|за застраховка)\s*/i, "").replace(/[„“"]/g, "").replace(/\s*\|.*$/, "").replace(/[\s/]+$/, "").trim();
+        if (/^кас о$/i.test(raw)) return { type: t, raw: "Каско" };
         return { type: t, raw: raw && raw.length <= 70 && /[а-яa-z]{3}/i.test(raw) ? raw : null };
       }
     }
@@ -111,6 +112,11 @@ function policyNo(lines: string[]): string | null {
       const v = pick(nx);
       if (v) return v;
     }
+  }
+  // повреден шрифт (етикетът „полица“ не се чете): самостоятелен ред „№ 26-0300/390/5000183“
+  for (const l of lines.slice(0, 30)) {
+    const m = l.match(/^№\s*([A-ZА-Я0-9][A-ZА-Я0-9/\-]{7,30})$/);
+    if (m && /\d{6,}/.test(m[1].replace(/[/-]/g, ""))) return m[1];
   }
   // ГО с повреден шрифт: номерът BG/01/125002576033 си личи и без етикета
   const go = lines.join("\n").match(/BG\s?\/\s?\d{2}\s?\/\s?\d{12}/);
@@ -159,18 +165,21 @@ function totalDue(text: string): { amount: number; bgn: boolean } | null {
   // Coverdrone: „Premium (inclusive of Insurance Premium Tax) … TOTAL | € 380.72“
   const en = text.match(new RegExp(String.raw`premium \(inclusive[\s\S]{0,120}?total\s*\|?\s*€\s*(${AMT})`, "i"));
   if (en) { const v = money(en[1]); if (v) return { amount: v, bgn: false }; }
+  // повреден шрифт: „Об а      ма сума  о „Кас о” | 943.50 EUR“
+  const g2 = text.match(new RegExp(String.raw`ма сума[^\n|]{0,40}\|\s*(${AMT})\s*(EUR|BGN)(?!\s*\/)`, "i"));
+  if (g2) { const v = money(g2[1]); if (v) return { amount: v, bgn: g2[2].toUpperCase() === "BGN" }; }
   // повреден шрифт: „… сума … | 1350.00 BGN/“ ↵ „690.24 EUR“
   const g = text.match(new RegExp(String.raw`сума[^\n]{0,100}\|\s*(${AMT})\s*BGN\s*\/\s*\n?\s*(${AMT})\s*EUR`, "i"));
   if (g) { const v = money(g[2]); if (v) return { amount: v, bgn: false }; }
   return null;
 }
 
-interface Inst { due_date: string; amount: number; bgn: boolean }
+interface Inst { due_date: string; amount: number; bgn: boolean; tax?: number }
 
 /** Таблица с вноски: ред „№ | дата | суми…“ — взима общата сума (най-голямата в евро на реда) */
 function installments(lines: string[], text: string): Inst[] {
   const rows: Inst[] = [];
-  const rowRe = new RegExp(String.raw`^(?:\d{1,2}\.?|[IVX]{1,4})\s*(?:вноска)?\s*\|?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*(?:г\.)?\s*\|?\s*(.*)$`, "i");
+  const rowRe = new RegExp(String.raw`^(?:\d{1,2}\.?|[IVX]{1,4})\s*(?:вноска|[\sа-я]{0,8})?\s*\|?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{4})\s*(?:г\.)?\s*\|?\s*(.*)$`, "i");
   for (let i = 0; i < lines.length; i++) {
     const m = lines[i].match(rowRe);
     if (!m) continue;
@@ -186,7 +195,11 @@ function installments(lines: string[], text: string): Inst[] {
     const eur = amounts.filter((a) => !isBgn(a.cur));
     // без колоната в лева: сума ≈ друга × 1,95583
     const noBgn = eur.filter((a) => !eur.some((b) => b !== a && Math.abs(b.v * BGN_PER_EUR - a.v) < 0.03));
-    if (noBgn.length) rows.push({ due_date: date, amount: Math.max(...noBgn.map((a) => a.v)), bgn: false });
+    // колони „премия | данък | обща сума“: данъкът е малката сума, за която премия + данък = обща
+    const vs = noBgn.map((a) => a.v);
+    const total = vs.length ? Math.max(...vs) : 0;
+    const tax = vs.find((t) => t < total * 0.1 && vs.some((n) => n !== t && Math.abs(n + t - total) < 0.015));
+    if (noBgn.length) rows.push({ due_date: date, amount: total, bgn: false, tax });
     else rows.push({ due_date: date, amount: Math.max(...amounts.map((a) => a.v)), bgn: true });
   }
   // ОЗК: „1-ва вноска в размер на 470.25 евро до 04.09.2026г., 2-ра вноска: 470.25 евро до 01.12.2026г.“
@@ -209,7 +222,7 @@ function installments(lines: string[], text: string): Inst[] {
   for (const r of rows) {
     if (rows.indexOf(r) !== rows.findIndex((x) => x.due_date === r.due_date && x.amount === r.amount && x.bgn === r.bgn)) continue; // същата таблица на втора страница
     const same = merged.find((x) => x.due_date === r.due_date && x.bgn === r.bgn);
-    if (same) same.amount = Math.round((same.amount + r.amount) * 100) / 100;
+    if (same) { same.amount = Math.round((same.amount + r.amount) * 100) / 100; same.tax = undefined; }
     else merged.push({ ...r });
   }
   return merged.sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -258,7 +271,7 @@ function companyGuess(text: string): string | null {
 }
 
 function brokerGuess(text: string): string | null {
-  const m = text.match(/(?:застрахователен посредник|посредник\/служител|служител\/посредник|intermediary)[^:\n]{0,30}:[ \t]*\|?[ \t]*([^,\n|]{3,60})/i);
+  const m = text.match(/(?:застраховате\s?л?ен посредник|посредник\/служител|служител\/посредник|intermediary)[^:\n]{0,30}:[ \t]*\|?[ \t]*([^,\n|]{3,60})/i);
   const v = m?.[1]?.replace(/\s+код(?![а-я]).*$/i, "").trim();
   return v && !/^(удостоверение|\(|договор)/i.test(v) ? canonBroker(v) : null;
 }
@@ -268,18 +281,74 @@ function beneficiaryGuess(text: string): string | null {
   if (m1 && !/^[•\-–]|застрахован/i.test(m1[1].trim())) return parseBeneficiary(m1[1]).name;
   const m2 = text.match(/^\s*([^\n]{3,80}?),\s*ЕИК[^\n]*?-\s*(?:ползващо лице|кредитодател|лизингодател)/im);
   if (m2) return parseBeneficiary(m2[1]).name;
+  // Алианц, специални условия: „… обезщетение, но не повече от 92,500.00 EUR на АЛИАНЦ БАНК БЪЛГАРИЯ, ЕГН/БУЛСТАТ“
+  const m4 = text.match(new RegExp(String.raw`(?:EUR|лв\.?) на ([А-Я][А-Я ]{4,50}?),\s*(?:\n\s*)?ЕГН\s*\/\s*БУ\s?Л?СТАТ`));
+  if (m4) return parseBeneficiary(m4[1].replace(/А ИАНЦ/, "АЛИАНЦ").replace(/БЪ ГАРИЯ/, "БЪЛГАРИЯ")).name;
   const m3 = text.match(/застраховащ[^:\n]{0,20}:\s*([^,\n|]*лизинг[^,\n|]*)/i);
   if (m3) return parseBeneficiary(m3[1]).name;
   return null;
 }
 
-function sumInsured(text: string): { amount: number; bgn: boolean } | null {
-  const re = new RegExp(String.raw`(?:общ[ао]\s+застрахователна\s+сума|застрахователна\s+сума|total sum insured|sum insured|общо:)[^\n\d€]{0,90}?(?:(EUR|BGN|€)\s*)?(${AMT})\s*(EUR|BGN|евро|лв\.?|€)?`, "i");
-  const m = text.match(re);
-  if (!m) return null;
-  const v = money(m[2]);
-  if (v === null || v < 100) return null;
-  return { amount: v, bgn: isBgn(m[1] || m[3]) };
+/** Данъкът върху премията (2% по ЗДЗП). Сумата е такава, че обща = без данък + данък. */
+function premiumTax(lines: string[], total: number, bgn: boolean): number | null {
+  const amt = new RegExp(String.raw`(?:(EUR|BGN|€)\s*)?(${AMT})\s*(EUR|BGN|евро|лв\.?|€)?`, "gi");
+  for (const l of lines) {
+    const m = l.match(/данък(?:\s*2\s*%)?(?:\s*(?:по|в\/у|върху)\s*(?:з\.?д\.?з\.?п\.?|зп|застрахователните\s+премии))?(?:\/tax[^:]*)?\s*[:|]/i);
+    if (!m || /^(вноска|брой вноски|вноски)/i.test(l) || /\|.*данък.*\|/i.test(l) && !/\d/.test(l.slice((m.index ?? 0)))) continue;
+    for (const a of l.slice((m.index ?? 0) + m[0].length).matchAll(amt)) {
+      const cur = a[1] || a[3] || "";
+      if (cur && isBgn(cur) !== bgn) continue;
+      const v = money(a[2]);
+      // данъкът е 2% от премията без данък: total ≈ 51 × данъка (± закръгляне по вноски)
+      // 2% от премията (ОЗК: от 96% от нея; ГО: общата включва и фондовете) → под 2,1% от общата
+      if (v && v > 0 && v <= total * 0.021) return v;
+      break; // първата сума след етикета не е данък → следващ ред
+    }
+  }
+  return null;
+}
+
+/** Застрахователна сума (стойността на обекта) — НЕ премията. Търси по етикет, пропуска суми до думата „премия“. */
+function sumInsured(lines: string[], exclude: number[]): { amount: number; bgn: boolean } | null {
+  const labels = [
+    /застрахована сума на мпс/i,
+    /застрахователна сума на мпс/i,
+    /общ[ао]\s+застрахователна\s+сума/i,
+    /total sum insured/i,
+    /за покритие по клауза/i,
+    /застрахователна\s+сума(?!\s*(?:в|\(|\/лимит|за всеки))/i,
+    /sum insured/i,
+  ];
+  const amtRe = new RegExp(String.raw`(?:(EUR|BGN|€)\s*)?(${AMT})\s*(EUR|BGN|евро|лв\.?|€)?`, "gi");
+  const ok = (v: number | null) => v !== null && v >= 100 && !exclude.some((x) => Math.abs(x - v) < 0.01);
+  for (const lab of labels) {
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(lab);
+      if (!m) continue;
+      // текстът след етикета на същия ред; ако там няма сума — следващият ред
+      const after = lines[i].slice((m.index ?? 0) + m[0].length);
+      for (const win of [after, lines[i + 1] ?? ""]) {
+        if (/премия|premium|самоучастие|лимит на отговорност/i.test(win.split(/\d/)[0])) continue;
+        for (const a of win.matchAll(amtRe)) {
+          const pre = win.slice(0, a.index ?? 0);
+          if (/премия|данък|самоучастие/i.test(pre.slice(-40))) continue;
+          const v = money(a[2]);
+          if (ok(v)) return { amount: v as number, bgn: isBgn(a[1] || a[3]) };
+        }
+        if (win === after && /\d/.test(after)) break;
+      }
+    }
+  }
+  // Дженерали имущество: таблица „… Застрахователна сума в EUR“ и ред „Общо: | 130 685.50“
+  const h = lines.findIndex((l) => /застрахователна сума в (EUR|BGN)/i.test(l));
+  if (h >= 0) {
+    const cur = lines[h].match(/сума в (EUR|BGN)/i)![1];
+    for (const l of lines.slice(h + 1, h + 15)) {
+      const m = l.match(new RegExp(String.raw`^общо:?\s*\|?\s*(${AMT})`, "i"));
+      if (m && ok(money(m[1]))) return { amount: money(m[1]) as number, bgn: cur.toUpperCase() === "BGN" };
+    }
+  }
+  return null;
 }
 
 /** Булстрад: стойностите са във формулярни полета BLSTRKSPOL_* */
@@ -293,13 +362,16 @@ function fromBulstradFields(f: Record<string, string>, r: TextPolicy) {
   r.broker = g("BLSTRKSPOL_508") ? canonBroker(g("BLSTRKSPOL_508")) : null;
   const eur = money(g("BLSTRKSPOL_242_EURO"));
   r.premium = eur;
+  const tax = money(g("BLSTRKSPOL_242_SUMA"));
+  if (tax && eur && tax < eur * 0.1) r.premium_tax = tax;
+  const sum = money(g("BLSTRKSPOL_223_SUM1"));
   const reg = g("BLSTRKSPOL_201_LP");
   if (reg) {
     r.items.push({
       reg_no: normalizeReg(reg),
       asset_type: g("BLSTRKSPOL_202_KIND") || null,
       name: [g("BLSTRKSPOL_205_MARKA"), g("BLSTRKSPOL_206_MODEL"), g("BLSTRKSPOL_207_MODIFI")].filter((x) => x && !/^друг/i.test(x)).join(" ") || null,
-      sum_insured: null,
+      sum_insured: sum && sum >= 100 ? sum : null,
     });
   }
   if (eur && r.valid_from) r.installments.push({ due_date: r.valid_from, amount: eur });
@@ -312,7 +384,7 @@ export function parsePolicyLines(rawLines: string[], fields: Record<string, stri
   const text = lines.join("\n");
   const r: TextPolicy = {
     company: null, policy_type: null, type_raw: null, policy_no: null, insurer: null, broker: null, beneficiary: null,
-    loan_ref: null, pledge_until: null, valid_from: null, valid_to: null, premium: null, note: null,
+    loan_ref: null, pledge_until: null, valid_from: null, valid_to: null, premium: null, premium_tax: null, note: null,
     items: [], installments: [], warnings: [], recognized: 0,
   };
   if (text.replace(/\s/g, "").length < 200 && !Object.keys(fields).length) {
@@ -360,6 +432,13 @@ export function parsePolicyLines(rawLines: string[], fields: Record<string, stri
     } else if (inst.length) {
       r.premium = instSum;
     }
+    const rowTax = inst.length && inst.every((i) => i.tax !== undefined) ? Math.round(inst.reduce((a, i) => a + conv(i.tax!, i.bgn), 0) * 100) / 100 : null;
+    if (rowTax !== null) r.premium_tax = rowTax;
+    else if (r.premium !== null) {
+      const totalOrig = due && !dueIsOneInst && Math.abs(conv(due.amount, due.bgn) - r.premium) < 0.01 ? due.amount : due && due.bgn ? r.premium * BGN_PER_EUR : r.premium;
+      const t = premiumTax(lines, totalOrig, !!due && due.bgn && Math.abs(conv(due.amount, due.bgn) - r.premium) < 0.01);
+      if (t !== null) r.premium_tax = due && due.bgn ? conv(t, true) : t;
+    }
     r.installments = inst.map((i) => ({ due_date: i.due_date, amount: conv(i.amount, i.bgn) }));
     if (!r.installments.length && r.premium && r.valid_from) r.installments.push({ due_date: r.valid_from, amount: r.premium });
     // остатъкът от превалутирането отива в последната вноска
@@ -373,7 +452,7 @@ export function parsePolicyLines(rawLines: string[], fields: Record<string, stri
 
     // обекти
     const regs = plates(lines);
-    const si = sumInsured(text);
+    const si = sumInsured(lines, [r.premium ?? -1, ...(due ? [due.amount] : []), ...inst.map((i) => i.amount)]);
     const siEur = si ? (si.bgn ? Math.round((si.amount / BGN_PER_EUR) * 100) / 100 : si.amount) : null;
     if (regs.length) {
       const model = labeled(text, String.raw`марка и модел|марка\/модел|мпс марка и модел|марка\/make|марка`);
@@ -402,7 +481,8 @@ export function parsePolicyLines(rawLines: string[], fields: Record<string, stri
       const crop = text.match(/застрахована\s+култура[^\n]*\n([^|\n]{3,60})\s*\|/i);
       const place = text.match(/(?<![а-я])с\.\s?[А-Я][а-я]+/)?.[0] ?? text.match(/гр\.\s?[А-Я][а-я]+/)?.[0] ?? null;
       const desc = crop ? crop[1].trim() : r.policy_type === "property" ? `Имущество${place ? " " + place : ""}` : /airborne/i.test(text) ? "Дрон" : null;
-      if (desc) r.items.push({ reg_no: null, asset_type: crop ? "Земеделска култура" : "Имущество", name: desc, sum_insured: siEur });
+      const drone = desc === "Дрон";
+      if (desc) r.items.push({ reg_no: null, asset_type: crop ? "Земеделска култура" : drone ? "Дрон" : "Имущество", name: desc, sum_insured: siEur });
     }
     if (!r.policy_no && !p.from && !p.to && r.premium === null) {
       r.warnings.push("Това не прилича на полица (може би опис или приложение). Зареди PDF-а на самата полица.");
