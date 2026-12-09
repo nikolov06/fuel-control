@@ -3,6 +3,9 @@ import { supabase } from "../lib/supabase";
 import { CATEGORY_LABEL, POLICY_TYPE_LABEL } from "../lib/insuranceParser.ts";
 import type { AssetCategory, PolicyType } from "../lib/insuranceParser.ts";
 import { Notice, errText, fmt, toNum } from "../lib/ui";
+import { CHATGPT_PROMPT, parsePolicyText } from "../lib/policyText.ts";
+import type { TextPolicy } from "../lib/policyText.ts";
+import { cleanCompany } from "../lib/insuranceParser.ts";
 
 // Формуляр за нова полица, редакция или подновяване.
 // Обектите се избират от активите (търсене по рег. № / марка) или се създава нов актив на място.
@@ -99,6 +102,8 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(mode !== "new");
+  const [paste, setPaste] = useState<{ open: boolean; text: string; msg: string | null; warn: string[] }>({ open: false, text: "", msg: null, warn: [] });
+  const [unmatched, setUnmatched] = useState<{ reg_no: string | null; asset_type: string | null; name: string | null; sum_insured: number | null }[]>([]);
 
   // номенклатури + активи
   useEffect(() => {
@@ -170,6 +175,77 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
   }, [policyId, mode]);
 
   const set = <K extends keyof PolicyDraft>(k: K, v: PolicyDraft[K]) => setD((x) => ({ ...x, [k]: v }));
+
+  // „Постави от текст“: попълва формуляра от текста във фиксиран формат (напр. от ChatGPT за сканирана полица)
+  function applyText() {
+    const t = parsePolicyText(paste.text);
+    if (t.recognized === 0) return setPaste((p) => ({ ...p, msg: "Не разпознах нито едно поле. Провери дали текстът е във формата от промпта.", warn: [] }));
+    applyParsed(t);
+  }
+
+  // „Зареди от PDF“: файлът се чете само в браузъра и не се качва никъде
+  async function loadPdf(file: File) {
+    setPaste({ open: false, text: "", msg: `Чета ${file.name}…`, warn: [] });
+    try {
+      const { readPdf } = await import("../lib/pdfExtract.ts");
+      const { parsePolicyLines } = await import("../lib/pdfPolicy.ts");
+      const { lines, fields } = await readPdf(file);
+      const t = parsePolicyLines(lines, fields);
+      if (t.recognized === 0)
+        return setPaste({ open: false, text: "", msg: "Не успях да разчета полицата от този PDF.", warn: t.warnings });
+      applyParsed(t);
+    } catch (e) {
+      setPaste({ open: false, text: "", msg: `Грешка при четене на PDF: ${e instanceof Error ? e.message : String(e)}`, warn: [] });
+    }
+  }
+
+  function applyParsed(t: TextPolicy) {
+    // фирмата: към вече съществуващото изписване, ако съвпада
+    const company = t.company ? lists.company.find((c) => cleanCompany(c) === t.company) ?? t.company : null;
+    setD((x) => ({
+      ...x,
+      company: company ?? x.company,
+      policy_type: t.policy_type ?? x.policy_type,
+      type_raw: t.type_raw ?? x.type_raw,
+      policy_no: t.policy_no ?? x.policy_no,
+      insurer: t.insurer ?? x.insurer,
+      broker: t.broker ?? x.broker,
+      beneficiary: t.beneficiary ?? x.beneficiary,
+      loan_ref: t.loan_ref ?? x.loan_ref,
+      pledge_until: t.pledge_until ?? x.pledge_until,
+      valid_from: t.valid_from ?? x.valid_from,
+      valid_to: t.valid_to ?? x.valid_to,
+      premium: t.premium !== null ? String(t.premium) : x.premium,
+      note: t.note ?? x.note,
+    }));
+    // обекти: по рег. № от активите; другите — за създаване
+    const found: ItemRow[] = [];
+    const missing: typeof unmatched = [];
+    for (const it of t.items) {
+      const a = it.reg_no ? assets.find((x) => x.reg_no === it.reg_no) : undefined;
+      if (a && !items.some((i) => i.asset.id === a.id) && !found.some((i) => i.asset.id === a.id))
+        found.push({ asset: a, sum_insured: it.sum_insured === null ? "" : String(it.sum_insured) });
+      else if (!a) missing.push(it);
+    }
+    setItems((xs) => [...xs, ...found]);
+    setUnmatched(missing);
+    if (t.installments.length) {
+      setInst(t.installments.map((i) => ({ due_date: i.due_date, amount: i.amount.toFixed(2), paid_amount: "", paid_date: "", paid_source: null, debit_note: "", cancelled: false, note: "" })));
+      setCount(t.installments.length);
+    }
+    setPaste({ open: false, text: "", warn: t.warnings,
+      msg: `Попълнени ${t.recognized} полета; обекти: ${found.length} намерени${missing.length ? `, ${missing.length} нови за създаване` : ""}; вноски: ${t.installments.length}. Провери всичко преди „Запиши“.` });
+  }
+
+  function guessCategory(it: { reg_no: string | null; asset_type: string | null; name: string | null }): AssetCategory {
+    const s = `${it.asset_type ?? ""} ${it.name ?? ""}`.toLowerCase();
+    if (d.policy_type === "crop") return "crop";
+    if (/лек автомобил|товарен автомобил/.test(s)) return "car";
+    if (/ремарке|дрон|стоки|движими/.test(s)) return "other";
+    if (/сград|склад|база|помп|пивот|съоръж|имущество/.test(s)) return "building";
+    if (it.reg_no && /^[A-Z]{1,2}\d{4}[A-Z]{2}$/.test(it.reg_no)) return "car";
+    return "machinery";
+  }
 
   function onFrom(v: string) {
     setD((x) => ({ ...x, valid_from: v, valid_to: v && (!x.valid_to || x.valid_to <= v || x.valid_to === yearEnd(x.valid_from)) ? yearEnd(v) : x.valid_to }));
@@ -255,6 +331,31 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
         {mode === "renew" && <p className="muted small">Датите и падежите са преместени с година напред. Въведи новия номер и премията и натисни „Разпредели“, ако премията е различна.</p>}
         {loading ? <p className="muted">Зареждане…</p> : (
           <>
+            <div className="toolbar" style={{ marginTop: 0 }}>
+              <label className="btn" style={{ cursor: "pointer" }}>
+                📄 Зареди от PDF
+                <input type="file" accept="application/pdf,.pdf" style={{ display: "none" }}
+                       onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void loadPdf(f); }} />
+              </label>
+              <button className="btn" onClick={() => setPaste((p) => ({ ...p, open: !p.open }))}>📋 Постави от текст</button>
+              <button className="btn" onClick={() => navigator.clipboard?.writeText(CHATGPT_PROMPT).then(() => setPaste((p) => ({ ...p, msg: "Промптът за ChatGPT е копиран. Постави го в ChatGPT заедно със сканираната полица.", warn: [] })))}>
+                Копирай промпта за ChatGPT
+              </button>
+            </div>
+            {paste.open && (
+              <div style={{ background: "#f6f8f7", padding: 10, borderRadius: 6, marginBottom: 8 }}>
+                <p className="small muted" style={{ margin: "0 0 6px" }}>
+                  Постави текста от ChatGPT (форматът „Фирма: …“, „Полица №: …“, „Обект: …“, „Вноска: …“). Попълват се само разпознатите полета; останалото остава както е.
+                </p>
+                <textarea value={paste.text} onChange={(e) => setPaste((p) => ({ ...p, text: e.target.value }))} rows={10} style={{ width: "100%", fontFamily: "monospace", fontSize: 12 }} placeholder={"Фирма: КРИСТЕРА АГРО ЕООД\nВид: КАСКО\nПолица №: …"} />
+                <div className="toolbar">
+                  <button className="btn primary" onClick={applyText} disabled={!paste.text.trim()}>Попълни формуляра</button>
+                  <button className="btn" onClick={() => setPaste({ open: false, text: "", msg: null, warn: [] })}>Отказ</button>
+                </div>
+              </div>
+            )}
+            {paste.msg && <Notice kind={paste.warn.length ? "warn" : "ok"}>{paste.msg}{paste.warn.map((w) => <div key={w} className="small">• {w}</div>)}</Notice>}
+
             <h3>Полица</h3>
             <div className="toolbar">
               <label>Фирма *
@@ -350,6 +451,20 @@ export default function PolicyForm({ mode, policyId, initial, onClose, onSaved }
                 <button className="btn primary" onClick={createAsset}>Създай и добави</button>
                 <button className="btn" onClick={() => setNewAsset(null)}>Отказ</button>
               </div>
+            )}
+            {unmatched.length > 0 && (
+              <Notice kind="warn">
+                Тези обекти от текста ги няма в активите. Създай ги (или ги потърси с друго изписване горе):
+                {unmatched.map((u, k) => (
+                  <div key={k} className="small" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 4 }}>
+                    <span className="mono">{u.reg_no ?? "—"}</span> {u.asset_type} {u.name}{u.sum_insured !== null ? ` · ${fmt(u.sum_insured)}` : ""}
+                    <button className="btn small" onClick={() => {
+                      setNewAsset({ category: guessCategory(u), reg_no: u.reg_no ?? "", asset_type: u.asset_type ?? "", name: u.name ?? u.asset_type ?? "" });
+                      setUnmatched((xs) => xs.filter((_, i) => i !== k));
+                    }}>Създай</button>
+                  </div>
+                ))}
+              </Notice>
             )}
             {items.length > 0 && (
               <table className="grid compact" style={{ width: "auto" }}>

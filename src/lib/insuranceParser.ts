@@ -182,7 +182,7 @@ function cleanName(v: unknown): string {
   return str(v).toUpperCase().replace(LEGAL, " ").replace(/\s+/g, " ").trim();
 }
 
-function canonInsurer(raw: string): string | null {
+export function canonInsurer(raw: string): string | null {
   const s = cleanName(raw);
   if (!s) return null;
   const known: [RegExp, string][] = [
@@ -193,7 +193,7 @@ function canonInsurer(raw: string): string | null {
   return known.find(([r]) => r.test(s))?.[1] ?? s;
 }
 
-function canonBroker(raw: string): string | null {
+export function canonBroker(raw: string): string | null {
   const s = cleanName(raw);
   if (!s) return null;
   const known: [RegExp, string][] = [
@@ -215,7 +215,7 @@ function canonBroker(raw: string): string | null {
 }
 
 /** „В полза“: банка/лизинг/ДФЗ. Връща и дата „ДО …“, ако е вписана в текста. */
-function parseBeneficiary(raw: string): { name: string | null; until: string | null; sold: boolean } {
+export function parseBeneficiary(raw: string): { name: string | null; until: string | null; sold: boolean } {
   const s = str(raw).toUpperCase();
   if (!s) return { name: null, until: null, sold: false };
   // не е ползващо лице, а бележка за статуса
@@ -238,7 +238,7 @@ function parseBeneficiary(raw: string): { name: string | null; until: string | n
   return { name, until, sold: false };
 }
 
-function policyType(h: string): PolicyType {
+export function policyType(h: string): PolicyType {
   const s = h.toUpperCase();
   if (/КУЛТ|ДЪЖД/.test(s)) return "crop";
   if (/КАСКО/.test(s)) return "casco";
