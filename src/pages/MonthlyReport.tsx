@@ -7,24 +7,24 @@ import { useColumnLayout } from "../lib/useColumnLayout";
 type Row = Record<string, string | number | null>;
 
 const NUM_COLS: [string, number][] = [
-  ["Км", 0], ["Гориво начало (л)", 1], ["Заредено (л)", 2], ["Гориво край (л)", 1], ["Гориво край GPS (л)", 1], ["Разлика GPS − край (л)", 1], ["Изразходвано (л)", 2],
+  ["Км", 0], ["Гориво начало (л)", 1], ["Заредено (л)", 2], ["Изразходвано (л)", 2], ["Гориво край (л)", 1], ["Гориво край GPS (л)", 1], ["Разлика GPS − край (л)", 1],
   ["л/100 км", 2], ["Норма л/100км", 2], ["Откл. от норма л/100км", 2], ["Откл. от норма %", 1], ["CAN разход (л)", 1], ["Стойност зареждания", 2],
 ];
 
-const TEXT_COLS = ["Фирма", "Рег. номер", "Водач", "Марка", "Модел", "Бележки"];
+const TEXT_COLS = ["Фирма", "Рег. номер", "Водач", "Марка", "Модел", "Изразходвано по", "Бележки"];
 
 /** Всички колони на таблицата в реда по подразбиране */
-const ALL_COLS = ["Рег. номер", "Водач", "Марка", "Модел", "Фирма", ...NUM_COLS.map(([k]) => k), "Бележки"];
+const ALL_COLS = ["Рег. номер", "Водач", "Марка", "Модел", "Фирма", ...NUM_COLS.map(([k]) => k), "Изразходвано по", "Бележки"];
 const PINNED = ["Рег. номер"];
 const LAYOUT_KEY = "monthly-report-columns-v1";
 const DIGITS = new Map(NUM_COLS);
 
 /** Колони, които се коригират на ръка за месеца (сверка със счетоводството): колона -> поле в monthly_overrides и флаг от изгледа */
-type OvrField = "opening_liters" | "closing_liters" | "norm_l_100km";
-const OVR_FIELDS: OvrField[] = ["opening_liters", "closing_liters", "norm_l_100km"];
+type OvrField = "opening_liters" | "used_liters" | "norm_l_100km";
+const OVR_FIELDS: OvrField[] = ["opening_liters", "used_liters", "norm_l_100km"];
 const EDITABLE: Record<string, { field: OvrField; flag: string }> = {
   "Гориво начало (л)": { field: "opening_liters", flag: "_ръчно_начало" },
-  "Гориво край (л)": { field: "closing_liters", flag: "_ръчен_край" },
+  "Изразходвано (л)": { field: "used_liters", flag: "_ръчно_изразходвано" },
   "Норма л/100км": { field: "norm_l_100km", flag: "_ръчна_норма" },
 };
 
@@ -185,12 +185,11 @@ export default function MonthlyReport() {
               out["Марка"] = x?.brand ?? null;
               out["Модел"] = x?.model_name ?? null;
             }
-            // Разлика между нивото по GPS и коригирания край (остатъка на счетоводството): само при ръчен край
+            // Разлика между реалното ниво по GPS и остатъка по формулата
             if (k === "Гориво край GPS (л)") {
               const gps = val === null ? null : Number(val);
               const end = r["Гориво край (л)"] === null ? null : Number(r["Гориво край (л)"]);
-              out["Разлика GPS − край (л)"] =
-                r["_ръчен_край"] && gps !== null && end !== null ? Math.round((gps - end) * 10) / 10 : null;
+              out["Разлика GPS − край (л)"] = gps !== null && end !== null ? Math.round((gps - end) * 10) / 10 : null;
             }
           }
           return out;
@@ -362,8 +361,9 @@ export default function MonthlyReport() {
         )}
       </div>
       <Notice kind="info">
-        Това е справката по GPS данните. „Гориво начало“, „Гориво край“ и „Норма“ се коригират с клик за избрания месец (сверка със счетоводството);
-        коригираните клетки са оцветени, а празна стойност връща изчисленото. Коригираният край става начало на следващия месец.
+        Това е справката по GPS данните. Гориво край = начало + заредено − изразходвано. Изразходвано е по CAN брояча, ако го има, иначе по пътния лист или км × норма
+        („Изразходвано по“). Началото е краят на предходния месец. С клик се коригират за месеца „Гориво начало“, „Изразходвано“ и „Норма“;
+        коригираните клетки са оцветени, а празна стойност връща изчисленото.
       </Notice>
       {err && <Notice kind="err">{err}</Notice>}
       {loading ? (
