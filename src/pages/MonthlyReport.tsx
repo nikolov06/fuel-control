@@ -8,7 +8,7 @@ type Row = Record<string, string | number | null>;
 
 const NUM_COLS: [string, number][] = [
   ["Км", 0], ["Гориво начало (л)", 1], ["Заредено (л)", 2], ["Гориво край (л)", 1], ["Изразходвано (л)", 2],
-  ["л/100 км", 2], ["Норма л/100км", 2], ["Откл. от норма %", 1], ["CAN разход (л)", 1], ["Стойност зареждания", 2],
+  ["л/100 км", 2], ["Норма л/100км", 2], ["Откл. от норма л/100км", 2], ["Откл. от норма %", 1], ["CAN разход (л)", 1], ["Стойност зареждания", 2],
 ];
 
 const TEXT_COLS = ["Фирма", "Рег. номер", "Водач", "Марка", "Модел", "Бележки"];
@@ -18,6 +18,64 @@ const ALL_COLS = ["Рег. номер", "Водач", "Марка", "Модел"
 const PINNED = ["Рег. номер"];
 const LAYOUT_KEY = "monthly-report-columns-v1";
 const DIGITS = new Map(NUM_COLS);
+
+/** Колони, които се коригират на ръка за месеца (сверка със счетоводството): колона -> поле в monthly_overrides и флаг от изгледа */
+const EDITABLE: Record<string, { field: "opening_liters" | "norm_l_100km"; flag: string }> = {
+  "Гориво начало (л)": { field: "opening_liters", flag: "_ръчно_начало" },
+  "Норма л/100км": { field: "norm_l_100km", flag: "_ръчна_норма" },
+};
+
+/** Служебните колони от изгледа (флаговете за ръчна корекция) не се показват и не се изнасят */
+const publicRow = (r: Row): Row => Object.fromEntries(Object.entries(r).filter(([k]) => !k.startsWith("_")));
+
+/** Клетка с число, което се редактира с клик: Enter/излизане записва, Esc отказва, празно връща изчисленото */
+function EditableNum({ value, digits, edited, onSave }: {
+  value: string | number | null; digits: number; edited: boolean; onSave: (v: number | null) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const start = () => {
+    setText(value === null || value === undefined ? "" : String(value).replace(".", ","));
+    setEditing(true);
+  };
+  async function commit() {
+    const t = text.trim();
+    const n = t === "" ? null : toNum(t);
+    if (t !== "" && n === null) return; // невалидно число: остава в режим на редакция
+    setBusy(true);
+    try {
+      await onSave(n);
+      setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (editing)
+    return (
+      <input
+        className="num cell-edit"
+        autoFocus
+        disabled={busy}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          if (e.key === "Escape") setEditing(false);
+        }}
+      />
+    );
+  return (
+    <span
+      className={`cell-editable${edited ? " edited" : ""}`}
+      title={edited ? "Въведено на ръка. Изтрий стойността, за да се върне изчисленото." : "Кликни, за да коригираш за този месец"}
+      onClick={start}
+    >
+      {fmt(value, digits) || "—"}
+    </span>
+  );
+}
 
 const CELL_CLASS: Record<string, string> = {
   "Рег. номер": "mono strong",
@@ -84,8 +142,23 @@ export default function MonthlyReport() {
     return () => document.removeEventListener("mousedown", onDown);
   }, [panelOpen]);
 
+  const [reload, setReload] = useState(0);
+
+  async function saveOverride(plate: string, field: "opening_liters" | "norm_l_100km", value: number | null) {
+    const { data: cur, error: e1 } = await supabase
+      .from("monthly_overrides").select("opening_liters,norm_l_100km").eq("month", month).eq("plate", plate).maybeSingle();
+    if (e1) { setErr(errText(e1)); throw e1; }
+    const next = { opening_liters: cur?.opening_liters ?? null, norm_l_100km: cur?.norm_l_100km ?? null, [field]: value };
+    const { error } =
+      next.opening_liters === null && next.norm_l_100km === null
+        ? await supabase.from("monthly_overrides").delete().eq("month", month).eq("plate", plate)
+        : await supabase.from("monthly_overrides").upsert({ month, plate, ...next, updated_at: new Date().toISOString() });
+    if (error) { setErr(errText(error)); throw error; }
+    setReload((x) => x + 1);
+  }
+
   useEffect(() => {
-    setLoading(true);
+    if (reload === 0) setLoading(true);
     Promise.all([
       supabase.from("v_monthly_fuel").select("*").eq("Месец", month),
       supabase.from("vehicles").select("plate,driver,brand,model_name"),
@@ -113,7 +186,7 @@ export default function MonthlyReport() {
         }),
       );
     });
-  }, [month]);
+  }, [month, reload]);
 
   const companies = useMemo(() => [...new Set(rows.map((r) => r["Фирма"] as string | null))], [rows]);
 
@@ -153,7 +226,7 @@ export default function MonthlyReport() {
   function exportXlsx() {
     // „всички колони“ -> целите редове в оригиналния ред; иначе само видимите в текущата подредба
     const data = exportAll
-      ? shown
+      ? shown.map(publicRow)
       : shown.map((r) => Object.fromEntries(cols.visible.map((k) => [k, r[k] ?? null])));
     downloadXlsx(data, month, `spravka_${month}.xlsx`);
   }
@@ -273,7 +346,8 @@ export default function MonthlyReport() {
         <div><b>{fmt(tot("Стойност зареждания"))}</b><span>стойност</span></div>
       </div>
       <Notice kind="info">
-        Това е справката по GPS данните. Разпределението за счетоводството (Кол-во / За изписване / Остатък) идва след като изберете начин на изписване.
+        Това е справката по GPS данните. „Гориво начало“ и „Норма“ се коригират с клик за избрания месец (за сверка със счетоводството);
+        коригираните клетки са оцветени, а празна стойност връща изчисленото.
       </Notice>
       {err && <Notice kind="err">{err}</Notice>}
       {loading ? (
@@ -304,7 +378,16 @@ export default function MonthlyReport() {
               {shown.map((r) => (
                 <tr key={String(r["Рег. номер"])} className={r["Бележки"] ? "row-warn" : ""}>
                   {cols.visible.map((k) =>
-                    DIGITS.has(k) ? (
+                    EDITABLE[k] ? (
+                      <td key={k} className="num">
+                        <EditableNum
+                          value={r[k]}
+                          digits={DIGITS.get(k) ?? 2}
+                          edited={!!r[EDITABLE[k].flag]}
+                          onSave={(v) => saveOverride(String(r["Рег. номер"]), EDITABLE[k].field, v)}
+                        />
+                      </td>
+                    ) : DIGITS.has(k) ? (
                       <td key={k} className="num">{fmt(r[k], DIGITS.get(k))}</td>
                     ) : (
                       <td key={k} className={CELL_CLASS[k]}>{r[k]}</td>
