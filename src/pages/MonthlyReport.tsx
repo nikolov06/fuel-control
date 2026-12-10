@@ -7,7 +7,7 @@ import { useColumnLayout } from "../lib/useColumnLayout";
 type Row = Record<string, string | number | null>;
 
 const NUM_COLS: [string, number][] = [
-  ["Км", 0], ["Гориво начало (л)", 1], ["Заредено (л)", 2], ["Гориво край (л)", 1], ["Изразходвано (л)", 2],
+  ["Км", 0], ["Гориво начало (л)", 1], ["Заредено (л)", 2], ["Гориво край (л)", 1], ["Гориво край GPS (л)", 1], ["Изразходвано (л)", 2],
   ["л/100 км", 2], ["Норма л/100км", 2], ["Откл. от норма л/100км", 2], ["Откл. от норма %", 1], ["CAN разход (л)", 1], ["Стойност зареждания", 2],
 ];
 
@@ -20,8 +20,11 @@ const LAYOUT_KEY = "monthly-report-columns-v1";
 const DIGITS = new Map(NUM_COLS);
 
 /** Колони, които се коригират на ръка за месеца (сверка със счетоводството): колона -> поле в monthly_overrides и флаг от изгледа */
-const EDITABLE: Record<string, { field: "opening_liters" | "norm_l_100km"; flag: string }> = {
+type OvrField = "opening_liters" | "closing_liters" | "norm_l_100km";
+const OVR_FIELDS: OvrField[] = ["opening_liters", "closing_liters", "norm_l_100km"];
+const EDITABLE: Record<string, { field: OvrField; flag: string }> = {
   "Гориво начало (л)": { field: "opening_liters", flag: "_ръчно_начало" },
+  "Гориво край (л)": { field: "closing_liters", flag: "_ръчен_край" },
   "Норма л/100км": { field: "norm_l_100km", flag: "_ръчна_норма" },
 };
 
@@ -144,13 +147,14 @@ export default function MonthlyReport() {
 
   const [reload, setReload] = useState(0);
 
-  async function saveOverride(plate: string, field: "opening_liters" | "norm_l_100km", value: number | null) {
+  async function saveOverride(plate: string, field: OvrField, value: number | null) {
     const { data: cur, error: e1 } = await supabase
-      .from("monthly_overrides").select("opening_liters,norm_l_100km").eq("month", month).eq("plate", plate).maybeSingle();
+      .from("monthly_overrides").select(OVR_FIELDS.join(",")).eq("month", month).eq("plate", plate).maybeSingle();
     if (e1) { setErr(errText(e1)); throw e1; }
-    const next = { opening_liters: cur?.opening_liters ?? null, norm_l_100km: cur?.norm_l_100km ?? null, [field]: value };
+    const old = (cur ?? {}) as Partial<Record<OvrField, number | null>>;
+    const next = { ...Object.fromEntries(OVR_FIELDS.map((f) => [f, old[f] ?? null])), [field]: value } as Record<OvrField, number | null>;
     const { error } =
-      next.opening_liters === null && next.norm_l_100km === null
+      OVR_FIELDS.every((f) => next[f] === null)
         ? await supabase.from("monthly_overrides").delete().eq("month", month).eq("plate", plate)
         : await supabase.from("monthly_overrides").upsert({ month, plate, ...next, updated_at: new Date().toISOString() });
     if (error) { setErr(errText(error)); throw error; }
@@ -346,8 +350,8 @@ export default function MonthlyReport() {
         <div><b>{fmt(tot("Стойност зареждания"))}</b><span>стойност</span></div>
       </div>
       <Notice kind="info">
-        Това е справката по GPS данните. „Гориво начало“ и „Норма“ се коригират с клик за избрания месец (за сверка със счетоводството);
-        коригираните клетки са оцветени, а празна стойност връща изчисленото.
+        Това е справката по GPS данните. „Гориво начало“, „Гориво край“ и „Норма“ се коригират с клик за избрания месец (сверка със счетоводството);
+        коригираните клетки са оцветени, а празна стойност връща изчисленото. Коригираният край става начало на следващия месец.
       </Notice>
       {err && <Notice kind="err">{err}</Notice>}
       {loading ? (
